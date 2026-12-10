@@ -32,11 +32,15 @@
 # The only required external service is Immich itself.
 #
 # API key permissions (Immich -> Account Settings -> API Keys, scoped key):
-#   asset.read   (POST /api/search/random)
-#   asset.view   (GET /api/assets/{id}/thumbnail)
+#   asset.read   (POST /api/search/random) — always
+#   asset.view   (GET /api/assets/{id}/thumbnail) — always
 #   album.read   (only if you filter by album)
-# Nothing else. The key is sent only as the `x-api-key` header, never in
-# a URL, and it is never published as a sensor state.
+# Nothing else: no person.read (person UUIDs go in the search body,
+# no /people endpoint is called), no asset.download (only preview
+# thumbnails are fetched, never originals), no write permissions.
+# The key is sent only as the `x-api-key` header, never in a URL,
+# and it is never published as a sensor state. Full table in README.md
+# under "Immich API key permissions".
 
 substitutions:
   # --- Immich (override in the device file) ---

@@ -19,11 +19,38 @@ A digital photo frame for your self-hosted [Immich](https://immich.app) library,
 
 - An ESP32 board with a display and **PSRAM strongly recommended** — an 800×480 RGB565 photo is ~768 KB, double-buffered ~1.5 MB. ESPHome itself warns online images need a fair amount of RAM and may not work without PSRAM.
 - Immich reachable from the frame (usually plain HTTP on the LAN, e.g. `http://192.168.1.100:2283`).
-- An Immich API key: Immich → Account Settings → API Keys → create a scoped key with:
-  - `asset.read` — search
-  - `asset.view` — thumbnails
-  - `album.read` — only if you filter by album
+- An Immich API key — see [Immich API key permissions](#immich-api-key-permissions) below.
 - ESPHome 2025.x or newer (for current `online_image` / LVGL 9 behaviour). Validated with ESPHome 2026.11.2 — see Validation below. Note the current syntax used here: top-level `psram:`, and `api: encryption: key:` (not the old `api: encryption_key:`).
+
+## Immich API key permissions
+
+The frame talks to Immich through exactly two endpoints, so the key
+only needs the permissions for those. Create a **scoped** key in
+Immich → Account Settings → API Keys → New API Key, with:
+
+| Permission | Used for | When |
+|---|---|---|
+| `asset.read` | `POST /api/search/random` — fetching a batch of random photos (with optional album / person / favorites filters in the request body) | Always |
+| `asset.view` | `GET /api/assets/{id}/thumbnail?size=preview` — downloading the photo itself | Always |
+| `album.read` | Filtering by album (`album_ids`) | Only if you filter by album |
+
+Nothing else. In particular:
+
+- **No `person.read`.** Filtering by person just puts person UUIDs
+  in the search request body — the frame never calls a `/people`
+  endpoint, so it needs no person permission.
+- **No `asset.download`.** The frame never fetches original files,
+  only the preview thumbnail (which is also how HEIC/RAW photos
+  arrive as viewable JPEGs).
+- **No write permissions, no `user.read`, no admin.** The key is
+  read-only for your photos.
+- The key is sent only as the `x-api-key` header, never in a URL,
+  and it is never published as a sensor state.
+
+If a permission is missing, Immich answers `403 Forbidden` and the
+frame's Status sensor / logs show `Immich search HTTP 403` (missing
+`asset.read`, or `album.read` when filtering by album) or the photo
+simply fails to load (missing `asset.view`).
 
 ## Quick start
 
