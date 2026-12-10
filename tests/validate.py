@@ -109,6 +109,7 @@ def main():
         for example in [
             "examples/generic-ili9341-320x240.yaml",
             "examples/waveshare-esp32-s3-touch-lcd-5.yaml",
+            "examples/waveshare-esp32-s3-touch-lcd-5b-1024x600.yaml",
         ]:
             with tempfile.TemporaryDirectory() as tmp:
                 tmp_root = Path(tmp) / "immich-frame-esphome"

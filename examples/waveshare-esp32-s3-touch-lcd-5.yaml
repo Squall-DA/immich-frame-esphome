@@ -16,6 +16,10 @@
 # (and the api_encryption_key secret) and add `web_server:` instead —
 # the frame still works standalone.
 
+# Single-file example: the packages below are pulled from GitHub
+# as remote packages, so paste this file straight into the ESPHome
+# dashboard with nothing to upload to the ESPHome host.
+#
 substitutions:
   device_name: immich-frame-5in
   friendly_name: "Immich Frame 5in"
@@ -29,8 +33,13 @@ substitutions:
   # immich_search_style: "legacy"   # "filter" for Immich >= 3.2
 
 packages:
-  immich_frame: !include ../packages/immich_frame.yaml
-  immich_frame_lvgl: !include ../packages/immich_frame_lvgl.yaml
+  immich_frame:
+    url: https://github.com/Squall-DA/immich-frame-esphome
+    ref: main
+    files:
+      - packages/immich_frame.yaml
+      - packages/immich_frame_lvgl.yaml
+    refresh: 1d
 
 esphome:
   name: ${device_name}

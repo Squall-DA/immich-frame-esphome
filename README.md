@@ -27,18 +27,25 @@ A digital photo frame for your self-hosted [Immich](https://immich.app) library,
 
 ## Quick start
 
-```bash
-git clone <this-repo> immich-frame-esphome
-cd immich-frame-esphome
-cp secrets.yaml.example examples/secrets.yaml
-# edit examples/secrets.yaml: wifi, api key, ota password
-#   (secrets live next to the device YAML, and are git-ignored)
-# edit examples/waveshare-esp32-s3-touch-lcd-5.yaml (or copy one of the
-# other examples): set immich_url and any album/person filters
-esphome run examples/waveshare-esp32-s3-touch-lcd-5.yaml
-```
+Every example is a single self-contained file: the Immich Frame
+packages are pulled from this GitHub repo as ESPHome remote packages,
+so there is nothing to upload to the ESPHome host. Pick an example,
+paste it into a new device in the ESPHome dashboard (Home Assistant
+→ ESPHome Device Builder → New Device → Edit YAML), fill in the
+dashboard secrets (`wifi_ssid`, `wifi_password`,
+`api_encryption_key`, `ota_password`, `immich_api_key`), set
+`immich_url` to your Immich server, and install — first install over
+USB, later ones wirelessly.
 
-Or in Home Assistant: ESPHome Device Builder → New Device → paste an example file, keeping the `packages:` includes (paths are relative to the device file, so keep the folder layout).
+To work on the packages themselves instead, clone the repo and use
+the files in `packages/` directly (copy `secrets.yaml.example` to
+`examples/secrets.yaml` and fill it in; secrets are git-ignored):
+
+```bash
+git clone https://github.com/Squall-DA/immich-frame-esphome
+cd immich-frame-esphome
+esphome run examples/waveshare-esp32-s3-touch-lcd-5b-1024x600.yaml
+```
 
 ## Files
 
@@ -47,6 +54,7 @@ Or in Home Assistant: ESPHome Device Builder → New Device → paste an example
 | `packages/immich_frame.yaml` | Core: Immich search, queue, slideshow timer, HA entities, `online_image`. Include in every device. |
 | `packages/immich_frame_lvgl.yaml` | LVGL rendering: full-screen photo widget. Include for LVGL displays. |
 | `examples/waveshare-esp32-s3-touch-lcd-5.yaml` | Complete LVGL example, 800×480, GT911 touch (tap = next). Pin map from the tested ESPHome `rpi_dpi_rgb` example for this board family — **not yet flashed on a 5B, verify against your schematic**. |
+| `examples/waveshare-esp32-s3-touch-lcd-5b-1024x600.yaml` | Complete LVGL example for the upgraded 5B, 1024×600, GT911 touch (tap = next). Uses ESPHome's built-in `mipi_rgb` model `WAVESHARE-5-1024X600` (ESPHome ≥ 2025.11.0) instead of hand-written pins/timings — **not yet flashed on hardware**. |
 | `examples/generic-ili9341-320x240.yaml` | Complete lambda example, 320×240 SPI TFT, no HA. The pattern to copy for any display. |
 | `examples/generic-800x480-lvgl.yaml` | Template for any other 800×480 LVGL panel — add your `display:` block. |
 | `secrets.yaml.example` | Copy to `secrets.yaml`, never commit the real one. |
@@ -87,9 +95,10 @@ Notes and limits, honestly:
 python3 tests/validate.py
 ```
 
-Status at time of writing (2026-12-10, ESPHome 2026.11.2): `python3 tests/validate.py` passes — all YAML checks plus `esphome config` on both flashable examples. Full `esphome compile` also passes for **both** flashable examples:
+Status at time of writing (2026-12-10, ESPHome 2026.11.2): `python3 tests/validate.py` passes — all YAML checks plus `esphome config` on all flashable examples, including the remote-package versions. Full `esphome compile` also passes for the flashable examples:
 - ILI9341 320×240: 929,559-byte firmware, 26.3% RAM, 50.7% flash (ESP32)
-- Waveshare 5-inch LVGL: 1,130,347-byte firmware, 32.7% RAM, 61.6% flash (ESP32-S3)
+- Waveshare 5-inch LVGL (800×480): 1,130,347-byte firmware, 32.7% RAM, 61.6% flash (ESP32-S3)
+- Waveshare 5B LVGL (1024×600, `mipi_rgb` model): 1,132,027-byte firmware, 32.8% RAM, 61.7% flash (ESP32-S3)
 
 Compile caught and fixed two real bugs that config validation missed (`TemplateSelect` has no `.state`, use `current_option()`; `WiFi.isConnected()` is not available in lambdas, use the `wifi.connected:` condition). Neither example has been flashed on real hardware yet, and neither has been tested against a live Immich server — the Waveshare display pins are from the ESPHome PR example for this board family, not yet verified on a 5B.
 

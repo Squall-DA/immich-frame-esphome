@@ -20,6 +20,10 @@
 # removed in 2027.5.0 — migrate this display block to `mipi_spi`
 # when you next update ESPHome. The warning does not stop the build.
 
+# Single-file example: the packages below are pulled from GitHub
+# as remote packages, so paste this file straight into the ESPHome
+# dashboard with nothing to upload to the ESPHome host.
+#
 substitutions:
   device_name: immich-frame-ili9341
   friendly_name: "Immich Frame ILI9341"
@@ -31,7 +35,12 @@ substitutions:
   # GRAYSCALE / BINARY for greyscale / 1-bit displays.
 
 packages:
-  immich_frame: !include ../packages/immich_frame.yaml
+  immich_frame:
+    url: https://github.com/Squall-DA/immich-frame-esphome
+    ref: main
+    files:
+      - packages/immich_frame.yaml
+    refresh: 1d
 
 esphome:
   name: ${device_name}

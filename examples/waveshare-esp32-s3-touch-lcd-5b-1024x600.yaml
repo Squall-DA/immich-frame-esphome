@@ -1,0 +1,150 @@
+# Example: Waveshare ESP32-S3-Touch-LCD-5B — 1024x600, LVGL mode
+#
+# This is the "upgraded" 5-inch Waveshare board (SKU 28151, 1024x600,
+# ST7262 panel, GT911 touch, CH422G I/O expander, 16 MB flash, 8 MB PSRAM).
+#
+# STATUS: not yet flashed on hardware. The display block below uses
+# ESPHome's built-in panel model, so the pins/timings come from ESPHome
+# itself — verify on first flash that the picture is stable (see the
+# pclk note under `display:`).
+#
+# Display model vs manual config
+#   The older example for this board family
+#   (examples/waveshare-esp32-s3-touch-lcd-5.yaml, 800x480) uses
+#   `platform: rpi_dpi_rgb` and spells out every pin, porch and pulse
+#   width by hand. This file instead uses `platform: mipi_rgb` with
+#   `model: WAVESHARE-5-1024X600` — a model ESPHome added in 2025.11.0
+#   (requires ESPHome >= 2025.11.0; validated here on 2026.11.2).
+#   That one line supplies, from ESPHome's own model table:
+#     * dimensions 1024x600
+#     * DE pin 5, HSYNC 46, VSYNC 3, PCLK 7 (inverted)
+#     * RGB data pins (red 1, 2, 42, 41, 40; green 39, 0, 45, 48, 47, 21;
+#       blue 14, 38, 18, 17, 10)
+#     * reset via CH422G line 3, enable/backlight via CH422G line 2
+#     * sync timings: hsync 145/170/30, vsync 23/12/2 (back/front/pulse)
+#     * pixel clock 16 MHz (the model's default)
+#   Do NOT repeat those values in this file — if you do, your copy
+#   overrides the model and can drift from it. Only override a value
+#   when you have a reason to (pclk, below, is the usual one).
+#   The CH422G expander and the GT911 touchscreen still need their
+#   own blocks (below), because they are separate chips, not part of
+#   the panel model.
+#
+# How this file is organised:
+#   * this file: board, WiFi, display, touch, LVGL display settings
+#   * packages/immich_frame.yaml: Immich fetching + slideshow + HA entities
+#   * packages/immich_frame_lvgl.yaml: full-screen LVGL photo widget
+#
+# With Home Assistant: keep `api:` below. Without it: delete `api:`
+# (and the api_encryption_key secret) and add `web_server:` instead —
+# the frame still works standalone.
+
+# Single-file example: the packages below are pulled from GitHub
+# as remote packages, so paste this file straight into the ESPHome
+# dashboard with nothing to upload to the ESPHome host.
+#
+substitutions:
+  device_name: immich-frame-5b
+  friendly_name: "Immich Frame 5B"
+  immich_url: "http://192.168.1.100:2283"
+  immich_api_key: !secret immich_api_key
+  display_width: "1024"
+  display_height: "600"
+  # Optional filters — leave empty for all photos:
+  # album_ids: "11111111-2222-3333-4444-555555555555"
+  # person_ids: ""
+  # immich_search_style: "legacy"   # "filter" for Immich >= 3.2
+
+packages:
+  immich_frame:
+    url: https://github.com/Squall-DA/immich-frame-esphome
+    ref: main
+    files:
+      - packages/immich_frame.yaml
+      - packages/immich_frame_lvgl.yaml
+    refresh: 1d
+
+esphome:
+  name: ${device_name}
+  friendly_name: ${friendly_name}
+  on_boot:
+    - priority: -100
+      then:
+        - delay: 5s
+        - script.execute: immich_fetch_batch
+
+esp32:
+  board: esp32-s3-devkitc-1
+  framework:
+    type: esp-idf
+
+psram:
+  mode: octal
+  speed: 80MHz
+
+logger:
+  level: INFO
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  on_connect:
+    - script.execute: immich_fetch_batch
+
+api:
+  encryption:
+    key: !secret api_encryption_key
+
+ota:
+  - platform: esphome
+    password: !secret ota_password
+
+# I2C bus for GT911 touch (0x5D) and CH422G expander.
+i2c:
+  sda: 8
+  scl: 9
+  frequency: 400kHz
+  scan: false
+  id: bus_a
+
+ch422g:
+  - id: io_ex
+
+touchscreen:
+  - platform: gt911
+    address: 0x5D
+    id: my_touchscreen
+    update_interval: 16ms
+    interrupt_pin: 4
+    reset_pin:
+      ch422g: io_ex
+      number: 1
+    on_touch:
+      - script.execute: immich_show_next
+
+display:
+  - platform: mipi_rgb
+    model: WAVESHARE-5-1024X600
+    id: main_display
+    update_interval: never
+    auto_clear_enabled: false
+    color_order: RGB
+    # Everything else — dimensions, pins, porches, data pins,
+    # reset/enable — comes from the WAVESHARE-5-1024X600 model.
+    # Pixel clock: the model default is 16 MHz (~18 Hz refresh at
+    # 1024x600). A photo frame is mostly a static picture, so that is
+    # usually fine, but if you see flicker while a photo is drawing,
+    # uncomment one of these — both have been used on this board:
+    #   pclk_frequency: 30MHz   # ~35 Hz, used in a working 5B config
+    #   pclk_frequency: 52MHz   # ~60 Hz, tested on hardware to fix flicker
+
+# LVGL owns this display (see the lvgl package for the photo widget).
+# Tell LVGL about the touchscreen so taps reach it.
+lvgl:
+  touchscreens:
+    - touchscreen_id: my_touchscreen
+
+# Note: on this board the backlight is switched by the CH422G
+# expander (the model's enable pin) — it is on, not dimmable.
+# There is no PWM backlight output in ESPHome for it. Use the Pause
+# switch to stop the slideshow instead of dimming the screen.
