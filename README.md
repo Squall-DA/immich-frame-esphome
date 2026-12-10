@@ -59,10 +59,24 @@ packages are pulled from this GitHub repo as ESPHome remote packages,
 so there is nothing to upload to the ESPHome host. Pick an example,
 paste it into a new device in the ESPHome dashboard (Home Assistant
 → ESPHome Device Builder → New Device → Edit YAML), fill in the
-dashboard secrets (`wifi_ssid`, `wifi_password`,
-`api_encryption_key`, `ota_password`, `immich_api_key`), set
+dashboard secrets (see [Secrets](#secrets) below), set
 `immich_url` to your Immich server, and install — first install over
 USB, later ones wirelessly.
+
+## Secrets
+
+The examples read their secrets from the dashboard's `secrets.yaml`
+(Dashboard → three-dots menu → Secrets). Every `!secret <name>` in
+the device YAML needs a matching entry there — if one is missing,
+validation fails with `Secret '<name>' is not defined`. The secrets
+are:
+
+| Secret | What it is |
+|---|---|
+| `wifi_ssid`, `wifi_password` | Your WiFi network. |
+| `api_encryption_key` | The 32-byte base64 key that encrypts the native API connection between the frame and Home Assistant. This is **not** an Immich or Home Assistant account password — it is a random key ESPHome generates for the device. The dashboard generates one automatically when you create a device with the New Device wizard (it stores it in `secrets.yaml`, possibly under a device-specific name — make sure there is an entry literally called `api_encryption_key` with that value, or change the `!secret` name in the YAML to match). If you pasted an example YAML into an existing device instead, the wizard never ran for it, so add the entry yourself: generate a key with `openssl rand -base64 32` (any Linux/macOS terminal, or the Home Assistant terminal) and paste the output as the value. The same key can be reused for several devices. Home Assistant asks for this same key when you add the frame under Settings → Devices & Services → ESPHome. If you do not want the Home Assistant API at all, delete the `api:` block from the device YAML — the frame then works standalone (add `web_server:` for browser controls) and `api_encryption_key` is not needed. |
+| `ota_password` | Password for wireless firmware updates. Pick any password. |
+| `immich_api_key` | Your Immich API key — see [Immich API key permissions](#immich-api-key-permissions). |
 
 To work on the packages themselves instead, clone the repo and use
 the files in `packages/` directly (copy `secrets.yaml.example` to
