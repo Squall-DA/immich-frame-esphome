@@ -1,0 +1,117 @@
+# Immich Frame for ESPHome
+
+A digital photo frame for your self-hosted [Immich](https://immich.app) library, built on stock ESPHome — no custom C++ component, no extra server, no cloud.
+
+> **Created entirely by Muse** — Meta's personal AI agent — at the request of Squall-DA. Every file in this repository was written by Muse; no human wrote the code by hand.
+
+> **Inspired by [espframe](https://github.com/jtenniswood/espframe)** by jtenniswood — an ESPHome Immich photo frame for one specific Guition ESP32-P4 panel. This project takes espframe's *idea* (a self-hosted Immich frame on ESPHome) and generalises it to **any display ESPHome supports, any size, with or without Home Assistant.** It is written from scratch for this project; it does not copy espframe's code. Espframe's own approach needs a custom `remote_image` component with bundled libjpeg-turbo / libwebp and a P4-specific display driver. This project deliberately avoids that, by using what ESPHome already ships.
+
+## How it works
+
+1. **Pick photos — `http_request` + `json`.** Every batch, the frame POSTs to Immich `POST /api/search/random` with `{"size": 10, "type": "IMAGE", ...}` and optional album / person / favorites filters. Immich v3 removed `GET /assets/random` — that endpoint is not used. The response is a JSON array of assets; the frame queues their IDs (skipping the one currently shown) and shows one at a time.
+2. **Download + decode — stock `online_image`.** The current asset is fetched as `GET /api/assets/{id}/thumbnail?size=preview` with the API key in the `x-api-key` header. ESPHome's `online_image` platform downloads and decodes the JPEG, resizes it to fit your display (`resize: WIDTHxHEIGHT`, aspect preserved), and stores it as RGB565 (or GRAYSCALE / BINARY for other displays). No custom decoder, no bundled image library.
+3. **Render — your display, your way.**
+   - **LVGL (recommended):** a full-screen LVGL image widget. LVGL widgets redraw automatically when the online image changes. Works on any LVGL-capable display.
+   - **Display lambda:** `it.image(x, y, id(immich_photo))` in your display's lambda. Works on every ESPHome display, including ones LVGL does not support. New photos appear on the next display refresh (5s in the example).
+4. **Control — stock ESPHome entities.** Next photo / Refresh buttons, Pause switch, Slideshow interval number (1–120 min), Photo source select (All / Favorites / Album / Person), plus Current photo / Status / Photos shown / Photos queued sensors. With `api:` these appear in Home Assistant. Without `api:`, add `web_server:` and they work in a browser, or drive Next from a touchscreen tap / physical button. The frame needs Immich, not Home Assistant.
+
+## What you need
+
+- An ESP32 board with a display and **PSRAM strongly recommended** — an 800×480 RGB565 photo is ~768 KB, double-buffered ~1.5 MB. ESPHome itself warns online images need a fair amount of RAM and may not work without PSRAM.
+- Immich reachable from the frame (usually plain HTTP on the LAN, e.g. `http://192.168.1.100:2283`).
+- An Immich API key: Immich → Account Settings → API Keys → create a scoped key with:
+  - `asset.read` — search
+  - `asset.view` — thumbnails
+  - `album.read` — only if you filter by album
+- ESPHome 2025.x or newer (for current `online_image` / LVGL 9 behaviour). Validated with ESPHome 2026.11.2 — see Validation below. Note the current syntax used here: top-level `psram:`, and `api: encryption: key:` (not the old `api: encryption_key:`).
+
+## Quick start
+
+```bash
+git clone <this-repo> immich-frame-esphome
+cd immich-frame-esphome
+cp secrets.yaml.example examples/secrets.yaml
+# edit examples/secrets.yaml: wifi, api key, ota password
+#   (secrets live next to the device YAML, and are git-ignored)
+# edit examples/waveshare-esp32-s3-touch-lcd-5.yaml (or copy one of the
+# other examples): set immich_url and any album/person filters
+esphome run examples/waveshare-esp32-s3-touch-lcd-5.yaml
+```
+
+Or in Home Assistant: ESPHome Device Builder → New Device → paste an example file, keeping the `packages:` includes (paths are relative to the device file, so keep the folder layout).
+
+## Files
+
+| File | What it is |
+|---|---|
+| `packages/immich_frame.yaml` | Core: Immich search, queue, slideshow timer, HA entities, `online_image`. Include in every device. |
+| `packages/immich_frame_lvgl.yaml` | LVGL rendering: full-screen photo widget. Include for LVGL displays. |
+| `examples/waveshare-esp32-s3-touch-lcd-5.yaml` | Complete LVGL example, 800×480, GT911 touch (tap = next). Pin map from the tested ESPHome `rpi_dpi_rgb` example for this board family — **not yet flashed on a 5B, verify against your schematic**. |
+| `examples/generic-ili9341-320x240.yaml` | Complete lambda example, 320×240 SPI TFT, no HA. The pattern to copy for any display. |
+| `examples/generic-800x480-lvgl.yaml` | Template for any other 800×480 LVGL panel — add your `display:` block. |
+| `secrets.yaml.example` | Copy to `secrets.yaml`, never commit the real one. |
+
+## Configuration
+
+All of it is YAML substitutions in the device file — no C++ to edit:
+
+| Substitution | Default | Notes |
+|---|---|---|
+| `immich_url` | `http://192.168.1.100:2283` | No trailing slash. |
+| `immich_api_key` | (secret) | `!secret immich_api_key`. Sent only as `x-api-key` header. |
+| `display_width` / `display_height` | `800` / `480` | Drives `online_image.resize`. Change per display. |
+| `image_type` | `RGB565` | `GRAYSCALE` / `BINARY` for non-colour displays. `RGB111` cannot be used with LVGL. |
+| `batch_size` | `10` | Random assets per Immich call. Larger = fewer calls, more RAM in the queue (IDs only, so cheap). |
+| `thumbnail_size` | `preview` | `preview` is small/fast; `full` is larger/slower. |
+| `album_ids` / `person_ids` | (empty) | Comma-separated UUIDs. Find them in Immich URLs / person pages. |
+| `immich_search_style` | `legacy` | `legacy` = flat body (`albumIds`, `type`, …). `filter` = Immich ≥ 3.2 body (`{"filter": {"albumIds": {"any": [...]}, "type": {"eq": "IMAGE"}}}`); flat fields must not be mixed with `filter`. If Immich returns HTTP 400 on search, switch to `filter`. |
+| `image_double_buffer` | `true` | Keep current photo while the next downloads. Set `false` on RAM-tight boards. |
+
+Runtime (HA / web UI, no reflash): Photo source select, Slideshow interval, Pause, Next, Refresh.
+
+Notes and limits, honestly:
+
+- **Immich person filter:** in `legacy` mode multiple `personIds` are ANDed by Immich (a photo must contain *every* listed person). In `filter` mode they are `any` (OR). If you list several people and get few/no photos in legacy mode, that is why — use one person, or an album.
+- **Portrait photos** are letterboxed, not paired side-by-side and not cropped. Espframe pairs portraits; this project does not (yet) — that would need a second online image and layout logic, and is a good follow-up if you want it.
+- **No video / Live Photos / GIF animation.** Only still-image thumbnails (`type: IMAGE`, JPEG preview). Videos are skipped by the search filter.
+- **Progressive JPEGs:** Immich previews are normally baseline JPEG. If your Immich is set to generate progressive JPEGs, ESPHome needs ~3 bytes/pixel extra RAM while decoding — on an 800×480 frame that is ~1 MB. Prefer baseline previews (Immich → Administration → Settings → Image Settings).
+- **No offline cache:** if Immich is unreachable, the last downloaded photo stays on screen (thanks to `double_buffer`) and the status sensor says so, but there is no SD-card cache of past photos.
+- **HTTPS:** `verify_ssl: false` in the package, because Immich is normally plain HTTP on the LAN. If yours is HTTPS with a valid cert, set it to `true` in your device file by overriding the `http_request:` block.
+- **Backlight / sleep:** not in the core package, because it is per-board (some panels, including the Waveshare 5-inch, have an always-on backlight). Add a `light` / `output` for your board's backlight in the device file if yours is dimmable, and a time-based automation to turn it off overnight.
+
+## Validation
+
+`tests/validate.py` checks the YAML files parse and the expected components are present, and — if ESPHome is installed — runs `esphome config` on the flashable examples:
+
+```bash
+python3 tests/validate.py
+```
+
+Status at time of writing (2026-12-10, ESPHome 2026.11.2): `python3 tests/validate.py` passes — all YAML checks plus `esphome config` on both flashable examples. Full `esphome compile` also passes for **both** flashable examples:
+- ILI9341 320×240: 929,559-byte firmware, 26.3% RAM, 50.7% flash (ESP32)
+- Waveshare 5-inch LVGL: 1,130,347-byte firmware, 32.7% RAM, 61.6% flash (ESP32-S3)
+
+Compile caught and fixed two real bugs that config validation missed (`TemplateSelect` has no `.state`, use `current_option()`; `WiFi.isConnected()` is not available in lambdas, use the `wifi.connected:` condition). Neither example has been flashed on real hardware yet, and neither has been tested against a live Immich server — the Waveshare display pins are from the ESPHome PR example for this board family, not yet verified on a 5B.
+
+## Compared with espframe
+
+| | espframe | this project |
+|---|---|---|
+| Hardware | Guition ESP32-P4 panels only | Any ESPHome display |
+| Image download/decode | Custom `remote_image` + bundled libjpeg-turbo / libwebp | Stock ESPHome `online_image` |
+| Display driver | Custom `mipi_dsi` component | Stock ESPHome display platforms |
+| Rendering | Custom LVGL photo buffer / slideshow | Stock LVGL widget or display lambda |
+| Photo selection | Smart playlists, portrait pairing, warm tone, schedules | Random batch + album/person/favorites filter (v1) |
+| Home Assistant | Optional | Optional |
+| Web settings UI | Built-in | ESPHome `web_server:` / HA entities instead |
+
+If you want espframe's portrait pairing, warm-tone LUTs, or its web settings page, those are the features to port next — on top of this core, not instead of it.
+
+## License
+
+MIT. Not affiliated with, sponsored by, or endorsed by Immich or ESPHome. Immich and ESPHome are trademarks / projects of their respective owners.
+
+## Attribution
+
+- **Inspiration:** [espframe](https://github.com/jtenniswood/espframe) by jtenniswood — the idea of an ESPHome-based Immich photo frame. No espframe code was copied; this project is an original, from-scratch implementation.
+- **Authorship:** this project was created entirely by **Muse** (Meta's personal AI agent).

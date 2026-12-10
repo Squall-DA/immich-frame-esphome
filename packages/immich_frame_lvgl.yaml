@@ -1,0 +1,26 @@
+# Immich Frame — LVGL rendering (recommended)
+#
+# Full-screen photo on any LVGL-capable display. The display itself is
+# configured in the device file (platform, pins, size) with:
+#   auto_clear_enabled: false
+#   update_interval: never
+#   (no lambda — LVGL owns the display)
+#
+# LVGL image widgets are redrawn automatically when the underlying
+# online_image changes, so no on_download_finished hook is needed here.
+#
+# If your display has a touchscreen and you want tap = next photo,
+# add it to the lvgl block in the *device* file, e.g.:
+#   lvgl:
+#     touchscreens:
+#       - touchscreen_id: my_touchscreen
+#     on_touch: ... (see examples/waveshare-esp32-s3-touch-lcd-5.yaml)
+# This package deliberately does not name a touchscreen id, because
+# the id differs per device.
+
+lvgl:
+  widgets:
+    - image:
+        id: immich_photo_widget
+        src: immich_photo
+        align: CENTER

@@ -1,0 +1,139 @@
+#!/usr/bin/env python3
+"""Validate the Immich Frame project without hardware.
+
+1. Every YAML file parses, has no tabs, and the core package contains
+   the components the design relies on (online_image, http_request,
+   json, the Immich scripts).
+2. If `esphome` is on PATH, run `esphome config` on each flashable
+   example (the generic 800x480 template is intentionally skipped:
+   it has no display block until the user adds one).
+
+Usage: python3 tests/validate.py
+Exit code 0 = all checks that could run passed.
+"""
+import subprocess
+import sys
+from pathlib import Path
+
+import yaml
+
+# ESPHome YAML uses custom tags (!secret, !lambda, !include, ...).
+# Treat any unknown tag as its plain scalar/sequence/mapping value so
+# the files still parse-check here; `esphome config` does the real
+# tag handling below.
+def _unknown_tag(loader, tag_suffix, node):
+    if isinstance(node, yaml.ScalarNode):
+        return loader.construct_scalar(node)
+    if isinstance(node, yaml.SequenceNode):
+        return loader.construct_sequence(node, deep=True)
+    return loader.construct_mapping(node, deep=True)
+
+
+yaml.SafeLoader.add_multi_constructor("!", _unknown_tag)
+
+ROOT = Path(__file__).resolve().parent.parent
+FAILURES = []
+
+
+def check(name, ok, detail=""):
+    print(f"{'PASS' if ok else 'FAIL'}  {name}" + (f" — {detail}" if detail else ""))
+    if not ok:
+        FAILURES.append(name)
+
+
+def load_yaml(path):
+    with open(path, encoding="utf-8") as f:
+        return yaml.safe_load(f)
+
+
+def main():
+    yaml_files = sorted(ROOT.rglob("*.yaml")) + sorted(ROOT.rglob("*.yml"))
+    yaml_files = [
+        p for p in yaml_files
+        if "secrets.yaml" not in p.name
+        and ".venv" not in p.parts
+        and ".esphome" not in p.parts
+    ]
+    check("yaml files found", len(yaml_files) >= 5, f"{len(yaml_files)} files")
+
+    for path in yaml_files:
+        rel = path.relative_to(ROOT)
+        text = path.read_text(encoding="utf-8")
+        check(f"{rel}: no tabs", "\t" not in text)
+        try:
+            load_yaml(path)
+            check(f"{rel}: parses as YAML", True)
+        except Exception as exc:  # noqa: BLE001 - report and continue
+            check(f"{rel}: parses as YAML", False, str(exc))
+
+    core = load_yaml(ROOT / "packages" / "immich_frame.yaml")
+    core_text = (ROOT / "packages" / "immich_frame.yaml").read_text(encoding="utf-8")
+    check("core: online_image present", "online_image" in core_text)
+    check("core: http_request present", "http_request" in core, "top-level key")
+    check("core: json present", "json" in core, "top-level key")
+    check("core: search/random used", "/api/search/random" in core_text)
+    check("core: removed GET /assets/random not used",
+          "/api/assets/random" not in core_text)
+    check("core: thumbnail endpoint used", "/thumbnail?size=" in core_text)
+    check("core: x-api-key header used", "x-api-key" in core_text)
+    check("core: no api key in a URL", "apiKey=" not in core_text and "?key=" not in core_text)
+    check("core: scripts present",
+          "immich_fetch_batch" in core_text and "immich_show_next" in core_text)
+
+    # ESPHome config check, if available. Prefer the esphome next to
+    # the Python running this script (e.g. the project .venv), then PATH.
+    import shutil
+
+    esphome_bin = Path(sys.executable).parent / "esphome"
+    esphome_cmd = str(esphome_bin) if esphome_bin.exists() else shutil.which("esphome")
+    if not esphome_cmd:
+        print("SKIP  esphome config — `esphome` not on PATH "
+              "(pip install esphome, then re-run)")
+    else:
+        version = subprocess.run([esphome_cmd, "version"], capture_output=True, text=True)
+        print(f"INFO  esphome: {version.stdout.strip()}")
+        # Run config checks on a temp copy with dummy secrets, so the
+        # real repo never needs a secrets.yaml to validate.
+        import shutil
+        import tempfile
+
+        dummy_secrets = (
+            'wifi_ssid: "TESTSSID"\n'
+            'wifi_password: "TESTPASSWORD"\n'
+            # Random test-only key (not a real credential); all-zeros
+            # keys are rejected by ESPHome, so do not use AAAA... here.
+            'api_encryption_key: "b4fUJqeheQsavbkwfpcAoqPt4rRGRFxOCAeYaxI+tbA="\n'
+            'ota_password: "test-ota-password"\n'
+            'immich_api_key: "test-immich-api-key"\n'
+        )
+        for example in [
+            "examples/generic-ili9341-320x240.yaml",
+            "examples/waveshare-esp32-s3-touch-lcd-5.yaml",
+        ]:
+            with tempfile.TemporaryDirectory() as tmp:
+                tmp_root = Path(tmp) / "immich-frame-esphome"
+                shutil.copytree(ROOT, tmp_root, ignore=shutil.ignore_patterns(".esphome"))
+                # ESPHome resolves secrets.yaml next to the device file.
+                (tmp_root / "secrets.yaml").write_text(dummy_secrets, encoding="utf-8")
+                (tmp_root / "examples" / "secrets.yaml").write_text(
+                    dummy_secrets, encoding="utf-8")
+                result = subprocess.run(
+                    [esphome_cmd, "config", str(tmp_root / example)],
+                    capture_output=True, text=True, timeout=300, cwd=tmp_root,
+                )
+            ok = result.returncode == 0
+            detail = ""
+            if not ok:
+                detail = (result.stderr or result.stdout)[-2000:].strip().replace("\n", " | ")
+            check(f"esphome config: {example}", ok, detail)
+
+    print()
+    if FAILURES:
+        print(f"{len(FAILURES)} check(s) failed: {', '.join(FAILURES)}")
+        return 1
+    print("All checks that could run passed.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

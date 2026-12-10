@@ -1,0 +1,400 @@
+# Immich Frame — core package (pure stock ESPHome, no custom C++ component)
+#
+# What this does
+#   * Every few minutes (or when you press Next), picks the next photo from
+#     a batch fetched from your self-hosted Immich server.
+#   * The batch comes from POST /api/search/random (Immich v1/v2/v3).
+#     GET /assets/random was removed in Immich v3 — do not use it.
+#   * The photo itself is downloaded and decoded by ESPHome's stock
+#     `online_image` component (JPEG -> RGB565/RGB/GRAYSCALE/BINARY),
+#     exactly like any other online image in ESPHome.
+#   * Rendering is NOT in this file. Include one rendering package:
+#       - packages/immich_frame_lvgl.yaml   (recommended: any LVGL display)
+#       - or draw id(immich_photo) in your own display lambda (see examples)
+#     That is what makes this work with *any* display ESPHome supports:
+#     the display is configured normally in the device file, this package
+#     only supplies the photo.
+#
+# How to use it (device file)
+#   packages:
+#     immich_frame: !include packages/immich_frame.yaml
+#     immich_frame_lvgl: !include packages/immich_frame_lvgl.yaml
+#   substitutions:
+#     immich_url: "http://192.168.1.100:2283"   # no trailing slash
+#     immich_api_key: !secret immich_api_key
+#     display_width: "800"
+#     display_height: "480"
+#
+# Home Assistant is optional. With `api:` in the device file you get
+# Next / Refresh buttons, Pause, Interval and Photo source in HA.
+# Without `api:`, the same entities work over `web_server:` and the
+# frame still runs standalone (touch / physical button -> Next).
+# The only required external service is Immich itself.
+#
+# API key permissions (Immich -> Account Settings -> API Keys, scoped key):
+#   asset.read   (POST /api/search/random)
+#   asset.view   (GET /api/assets/{id}/thumbnail)
+#   album.read   (only if you filter by album)
+# Nothing else. The key is sent only as the `x-api-key` header, never in
+# a URL, and it is never published as a sensor state.
+
+substitutions:
+  # --- Immich (override in the device file) ---
+  immich_url: "http://192.168.1.100:2283"
+  immich_api_key: "REPLACE-ME"
+  # --- Photo selection (override in the device file) ---
+  # photo_source is also changeable at runtime via the HA select, but the
+  # album/person UUID lists below are compile-time (YAML) values.
+  batch_size: "10"            # random assets fetched per Immich call
+  thumbnail_size: "preview"   # preview (small/fast) or full (larger/slower)
+  album_ids: ""               # comma-separated album UUIDs, e.g. "uuid1,uuid2"
+  person_ids: ""              # comma-separated person UUIDs
+  # immich_search_style: "legacy" for Immich < 3.2 (flat JSON body).
+  # Use "filter" for Immich >= 3.2, where the search body is
+  # {"filter": {"albumIds": {"any": [...]}, "type": {"eq": "IMAGE"}}, ...}
+  # and flat fields must not be mixed with "filter".
+  immich_search_style: "legacy"
+  # --- Display / image (override in the device file) ---
+  display_width: "800"
+  display_height: "480"
+  # RGB565 for colour displays. GRAYSCALE for greyscale, BINARY for
+  # 1-bit / e-paper. RGB111 is NOT usable with LVGL images.
+  image_type: "RGB565"
+  # Keep the current photo on screen while the next one downloads.
+  # Costs 2x image RAM (800x480 RGB565 = ~768 KB per buffer). Turn off
+  # on RAM-tight boards.
+  image_double_buffer: "true"
+
+# Stock components this package relies on. `json:` is needed for the
+# Immich search response; `http_request:` for the search POST and for
+# online_image downloads.
+json:
+
+http_request:
+  useragent: "ImmichFrame/1.0 (ESPHome)"
+  timeout: 15s
+  verify_ssl: false   # Immich is normally plain HTTP on the LAN.
+                      # Set true + a valid cert if yours is HTTPS.
+
+globals:
+  - id: immich_queue_csv
+    type: std::string
+    restore_value: no
+    initial_value: '""'
+  - id: immich_current_id
+    type: std::string
+    restore_value: no
+    initial_value: '""'
+  - id: immich_last_error
+    type: std::string
+    restore_value: no
+    initial_value: '""'
+  - id: immich_fetching
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+  - id: immich_photos_shown
+    type: int
+    restore_value: no
+    initial_value: '0'
+  - id: immich_minutes_elapsed
+    type: int
+    restore_value: no
+    initial_value: '0'
+
+# The photo. URL is a placeholder — it is replaced by
+# online_image.set_url on the first fetch. `resize` is what makes one
+# config work at any display size: the image is scaled to fit inside
+# WIDTHxHEIGHT, aspect ratio preserved (letterboxed, not cropped).
+image:
+  - platform: online_image
+    id: immich_photo
+    url: "https://example.com/placeholder.jpg"
+    format: JPEG
+    type: ${image_type}
+    resize: ${display_width}x${display_height}
+    request_headers:
+      x-api-key: "${immich_api_key}"
+    update_interval: never
+    double_buffer: ${image_double_buffer}
+    buffer_size: 65536
+    on_download_finished:
+      - lambda: |-
+          ESP_LOGI("immich_frame", "Photo downloaded");
+          id(immich_status).publish_state("Showing photo");
+    on_error:
+      - lambda: |-
+          id(immich_last_error) = "Photo download failed";
+          id(immich_status).publish_state(id(immich_last_error));
+          ESP_LOGW("immich_frame", "Photo download failed for %s",
+                   id(immich_current_id).c_str());
+
+text_sensor:
+  - platform: template
+    id: immich_current_photo
+    name: "Current photo"
+    icon: "mdi:image"
+    lambda: |-
+      return id(immich_current_id);
+    update_interval: never
+  - platform: template
+    id: immich_status
+    name: "Immich frame status"
+    icon: "mdi:information-outline"
+    lambda: |-
+      return id(immich_last_error).empty() ? std::string("OK")
+                                           : id(immich_last_error);
+    update_interval: never
+
+sensor:
+  - platform: template
+    id: immich_photos_shown_sensor
+    name: "Photos shown"
+    icon: "mdi:counter"
+    accuracy_decimals: 0
+    lambda: |-
+      return (float) id(immich_photos_shown);
+    update_interval: never
+  - platform: template
+    id: immich_queue_remaining
+    name: "Photos queued"
+    icon: "mdi:format-list-numbered"
+    accuracy_decimals: 0
+    lambda: |-
+      std::string q = id(immich_queue_csv);
+      if (q.empty()) return 0.0f;
+      int n = 1;
+      for (char c : q) if (c == ',') n++;
+      return (float) n;
+    update_interval: never
+
+switch:
+  - platform: template
+    id: immich_paused
+    name: "Pause slideshow"
+    icon: "mdi:pause"
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+
+number:
+  - platform: template
+    id: immich_interval_minutes
+    name: "Slideshow interval"
+    icon: "mdi:timer-outline"
+    unit_of_measurement: "min"
+    min_value: 1
+    max_value: 120
+    step: 1
+    optimistic: true
+    initial_value: 5
+    restore_value: true
+
+select:
+  - platform: template
+    id: immich_photo_source
+    name: "Photo source"
+    icon: "mdi:image-multiple-outline"
+    options:
+      - All
+      - Favorites
+      - Album
+      - Person
+    optimistic: true
+    initial_option: All
+    on_value:
+      - script.execute: immich_fetch_batch
+
+button:
+  - platform: template
+    id: immich_next_photo
+    name: "Next photo"
+    icon: "mdi:skip-next"
+    on_press:
+      - script.execute: immich_show_next
+  - platform: template
+    id: immich_refresh_photos
+    name: "Refresh photos"
+    icon: "mdi:refresh"
+    on_press:
+      - script.execute: immich_fetch_batch
+
+script:
+  - id: immich_show_next
+    mode: single
+    then:
+      - lambda: |-
+          std::string q = id(immich_queue_csv);
+          if (q.empty()) {
+            ESP_LOGI("immich_frame", "Queue empty, fetching a new batch");
+            id(immich_fetch_batch).execute();
+            return;
+          }
+          size_t comma = q.find(',');
+          std::string asset_id = (comma == std::string::npos)
+              ? q : q.substr(0, comma);
+          std::string rest = (comma == std::string::npos)
+              ? std::string("") : q.substr(comma + 1);
+          id(immich_queue_csv) = rest;
+          id(immich_current_id) = asset_id;
+          id(immich_minutes_elapsed) = 0;
+          id(immich_photos_shown) += 1;
+          id(immich_current_photo).publish_state(asset_id);
+          id(immich_photos_shown_sensor).publish_state(
+              (float) id(immich_photos_shown));
+          id(immich_queue_remaining).publish_state(
+              rest.empty() ? 0.0f
+                           : (float) (1 + std::count(rest.begin(), rest.end(), ',')));
+          ESP_LOGI("immich_frame", "Showing asset %s", asset_id.c_str());
+      - if:
+          condition:
+            lambda: 'return !id(immich_current_id).empty();'
+          then:
+            # Standard ESPHome action — re-downloads immediately.
+            - online_image.set_url:
+                id: immich_photo
+                url: !lambda |-
+                  return std::string("${immich_url}") + "/api/assets/" +
+                         id(immich_current_id) +
+                         "/thumbnail?size=${thumbnail_size}";
+
+  - id: immich_fetch_batch
+    mode: single
+    then:
+      - if:
+          condition:
+            and:
+              - lambda: 'return !id(immich_fetching);'
+              - wifi.connected:
+          then:
+            - lambda: 'id(immich_fetching) = true;'
+            - http_request.post:
+                url: !lambda |-
+                  return std::string("${immich_url}") + "/api/search/random";
+                request_headers:
+                  x-api-key: "${immich_api_key}"
+                  Content-Type: application/json
+                body: !lambda |-
+                  // Build the POST /api/search/random body.
+                  // Immich ANDs multiple personIds, so for Person we send
+                  // the whole list as-is; use Album (or a single person)
+                  // if you want any-of behaviour in legacy mode.
+                  auto uuid_array = [](const std::string &csv) -> std::string {
+                    std::string out = "[";
+                    bool first = true;
+                    size_t start = 0;
+                    while (start < csv.size()) {
+                      size_t end = csv.find(',', start);
+                      if (end == std::string::npos) end = csv.size();
+                      std::string token = csv.substr(start, end - start);
+                      size_t a = token.find_first_not_of(" \t");
+                      size_t b = token.find_last_not_of(" \t");
+                      if (a != std::string::npos) {
+                        token = token.substr(a, b - a + 1);
+                        if (!first) out += ",";
+                        first = false;
+                        out += "\"" + token + "\"";
+                      }
+                      start = end + 1;
+                    }
+                    out += "]";
+                    return out;
+                  };
+                  // Select has no `.state` member in ESPHome 2026;
+                  // the current option is `current_option()`.
+                  std::string source = id(immich_photo_source).current_option();
+                  std::string album_json = uuid_array("${album_ids}");
+                  std::string person_json = uuid_array("${person_ids}");
+                  int size = ${batch_size};
+                  if (std::string("${immich_search_style}") == "filter") {
+                    std::string filter = "\"type\":{\"eq\":\"IMAGE\"}";
+                    if (source == "Favorites") {
+                      filter += ",\"isFavorite\":{\"eq\":true}";
+                    } else if (source == "Album" && album_json != "[]") {
+                      filter += ",\"albumIds\":{\"any\":" + album_json + "}";
+                    } else if (source == "Person" && person_json != "[]") {
+                      filter += ",\"personIds\":{\"any\":" + person_json + "}";
+                    }
+                    return "{\"filter\":{" + filter + "},\"size\":" +
+                           std::to_string(size) +
+                           ",\"withExif\":false,\"withPeople\":false}";
+                  }
+                  std::string body = "{\"size\":" + std::to_string(size) +
+                                     ",\"type\":\"IMAGE\",\"withExif\":true";
+                  if (source == "Favorites") {
+                    body += ",\"isFavorite\":true";
+                  } else if (source == "Album" && album_json != "[]") {
+                    body += ",\"albumIds\":" + album_json;
+                  } else if (source == "Person" && person_json != "[]") {
+                    body += ",\"personIds\":" + person_json;
+                  }
+                  body += "}";
+                  return body;
+                capture_response: true
+                on_response:
+                  then:
+                    - lambda: |-
+                        id(immich_fetching) = false;
+                        if (response->status_code != 200) {
+                          id(immich_last_error) = "Immich search HTTP " +
+                              std::to_string(response->status_code);
+                          id(immich_status).publish_state(id(immich_last_error));
+                          ESP_LOGW("immich_frame", "Immich search failed: HTTP %d",
+                                   response->status_code);
+                          return;
+                        }
+                        // Response is a JSON array of assets:
+                        // [{"id": "...", "type": "IMAGE", ...}, ...]
+                        auto doc = json::parse_json(body);
+                        if (doc.isNull()) {
+                          id(immich_last_error) = "Immich search: bad JSON";
+                          id(immich_status).publish_state(id(immich_last_error));
+                          return;
+                        }
+                        std::string queue;
+                        int added = 0;
+                        if (doc.is<JsonArray>()) {
+                          JsonArray arr = doc.as<JsonArray>();
+                          for (JsonObject asset : arr) {
+                            if (!asset["id"].is<const char*>()) continue;
+                            std::string asset_id = asset["id"].as<std::string>();
+                            if (asset_id.empty() ||
+                                asset_id == id(immich_current_id)) continue;
+                            if (!queue.empty()) queue += ",";
+                            queue += asset_id;
+                            added++;
+                          }
+                        }
+                        id(immich_queue_csv) = queue;
+                        id(immich_queue_remaining).publish_state((float) added);
+                        if (added == 0) {
+                          id(immich_last_error) = "No photos matched the filter";
+                          id(immich_status).publish_state(id(immich_last_error));
+                          ESP_LOGW("immich_frame", "Immich search returned no usable assets");
+                          return;
+                        }
+                        id(immich_last_error) = "";
+                        id(immich_status).publish_state("OK");
+                        ESP_LOGI("immich_frame", "Fetched %d photos", added);
+                    - script.execute: immich_show_next
+                on_error:
+                  then:
+                    - lambda: |-
+                        id(immich_fetching) = false;
+                        id(immich_last_error) = "Immich search failed (network/DNS)";
+                        id(immich_status).publish_state(id(immich_last_error));
+
+# Slideshow clock: tick once a minute, advance when the configured
+# interval has elapsed and the slideshow is not paused. If the queue
+# runs out, immich_show_next fetches a fresh batch itself.
+interval:
+  - interval: 60s
+    then:
+      - lambda: 'id(immich_minutes_elapsed) += 1;'
+      - if:
+          condition:
+            lambda: |-
+              return !id(immich_paused).state &&
+                     id(immich_minutes_elapsed) >=
+                         (int) id(immich_interval_minutes).state;
+          then:
+            - script.execute: immich_show_next
