@@ -514,6 +514,11 @@ script:
   # is still downloading, the current photo simply stays until the
   # download finishes, which then advances at once (see
   # immich_advance_pending in the on_download_finished hooks).
+  # Advancing retires the photo just left — and, when a portrait
+  # diptych is showing, its partner too — so a diptych advance skips
+  # both photos and neither is shown again on its own. Retiring is
+  # also what keeps the ring rotating through fresh photos: a slot
+  # is only refilled once it is empty.
   # With prefetch_count 0 there is no ring — the current slot is
   # replaced with the next queue ID, as the old single-image code did.
   - id: immich_show_next
@@ -595,9 +600,24 @@ script:
           // Ring mode: a photo is showing — look for the next ready
           // slot in ring order. Failed and still-downloading slots
           // are skipped, never waited on.
+          //
+          // A diptych shows TWO photos at once (current + partner),
+          // so advancing from one must consume both: the partner
+          // slot is skipped here, and both departed slots are freed
+          // below so the refill restocks them with fresh photos.
+          // Freeing the departed slots matters beyond the diptych:
+          // a ready slot is never refilled, so without it the ring
+          // would cycle the same 4 photos forever and the rest of
+          // the fetched batch would never be shown. The freeing
+          // happens only once a next slot is found — if nothing is
+          // ready yet, the current photo (and partner) stay put and
+          // the pending advance retries when a download lands.
           if (cur_state == 2) {
+            bool dip = id(immich_diptych);
+            int partner = id(immich_diptych_slot);
             for (int k = 1; k <= 3; k++) {
               int s = (cur + k) % 4;
+              if (dip && s == partner) continue;
               if (((id(immich_slot_state) >> (2 * s)) & 3) == 2) {
                 std::string nid;
                 switch (s) {
@@ -606,10 +626,27 @@ script:
                   case 2: nid = id(immich_slot2_id); break;
                   default: nid = id(immich_slot3_id); break;
                 }
+                // Retire the departed slots: the photo just left,
+                // and the diptych partner if one was showing. The
+                // refill step below restocks both from the queue.
+                auto free_slot = [&](int slot) {
+                  id(immich_slot_state) &= ~(3 << (2 * slot));
+                  switch (slot) {
+                    case 0: id(immich_slot0_id) = ""; break;
+                    case 1: id(immich_slot1_id) = ""; break;
+                    case 2: id(immich_slot2_id) = ""; break;
+                    default: id(immich_slot3_id) = ""; break;
+                  }
+                };
+                free_slot(cur);
+                if (dip && partner >= 0 && partner != s) free_slot(partner);
                 id(immich_current_slot) = s;
                 id(immich_current_id) = nid;
                 id(immich_minutes_elapsed) = 0;
-                id(immich_photos_shown) += 1;
+                // A diptych showed two photos: the new one (+1, as
+                // usual) and the partner, which was displayed but
+                // never counted (+1).
+                id(immich_photos_shown) += dip ? 2 : 1;
                 id(immich_current_photo).publish_state(nid);
                 id(immich_photos_shown_sensor).publish_state(
                     (float) id(immich_photos_shown));
