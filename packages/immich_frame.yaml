@@ -89,9 +89,13 @@ substitutions:
   prefetch_count: "3"
   # --- Clock / weather overlay (LVGL package only) ---
   # "true" shows a clock + weather overlay (Google Home photo-frame
-  # style) in the bottom-left corner; "false" hides it. Off by default;
-  # the Waveshare 5B example turns it on.
-  show_clock_weather: "false"
+  # style) in the bottom-left corner; "false" hides it. On by default:
+  # a device YAML pasted before this feature existed has no
+  # show_clock_weather line, and with an off-by-default gate the
+  # overlay silently never appeared. Set "false" if you don't want
+  # it (or have no internet for NTP / Open-Meteo — the labels just
+  # stay blank then, and failed weather fetches back off).
+  show_clock_weather: "true"
   clock_timezone: "America/New_York"   # IANA timezone for the clock
   # US ZIP code for the weather lookup, resolved to coordinates at
   # runtime via Open-Meteo's geocoding API (no key needed).
@@ -215,6 +219,15 @@ globals:
     type: bool
     restore_value: no
     initial_value: 'false'
+  # Consecutive weather/geocoding failures. The LVGL overlay retries
+  # an empty summary every 30s, but only while this is under 5 — a
+  # frame with no internet would otherwise log a failed request
+  # every 30s forever. The 30-minute interval keeps trying either
+  # way, and a success resets the count.
+  - id: immich_weather_failures
+    type: int
+    restore_value: no
+    initial_value: '0'
   # Coordinates resolved from weather_zip at runtime (geocoding API).
   # 0,0 + false = not resolved yet.
   - id: immich_weather_lat
@@ -928,6 +941,7 @@ script:
                     - lambda: |-
                         id(immich_weather_fetching) = false;
                         if (response->status_code != 200) {
+                          id(immich_weather_failures) += 1;
                           ESP_LOGW("immich_frame",
                                    "Geocoding HTTP %d",
                                    response->status_code);
@@ -937,6 +951,7 @@ script:
                         if (doc.isNull() ||
                             !doc["results"].is<JsonArray>() ||
                             doc["results"].size() == 0) {
+                          id(immich_weather_failures) += 1;
                           ESP_LOGW("immich_frame",
                                    "Geocoding: no result for ZIP %s",
                                    "${weather_zip}");
@@ -945,6 +960,7 @@ script:
                         JsonObject first = doc["results"][0];
                         if (!first["latitude"].is<float>() ||
                             !first["longitude"].is<float>()) {
+                          id(immich_weather_failures) += 1;
                           ESP_LOGW("immich_frame",
                                    "Geocoding: bad result JSON");
                           return;
@@ -964,6 +980,7 @@ script:
                   then:
                     - lambda: |-
                         id(immich_weather_fetching) = false;
+                        id(immich_weather_failures) += 1;
                         ESP_LOGW("immich_frame",
                                  "Geocoding request failed");
 
@@ -1005,6 +1022,7 @@ script:
                     - lambda: |-
                         id(immich_weather_fetching) = false;
                         if (response->status_code != 200) {
+                          id(immich_weather_failures) += 1;
                           ESP_LOGW("immich_frame",
                                    "Open-Meteo HTTP %d",
                                    response->status_code);
@@ -1012,6 +1030,7 @@ script:
                         }
                         auto doc = json::parse_json(body);
                         if (doc.isNull() || doc["current"].isNull()) {
+                          id(immich_weather_failures) += 1;
                           ESP_LOGW("immich_frame",
                                    "Open-Meteo: bad JSON");
                           return;
@@ -1035,6 +1054,7 @@ script:
                         else if (code >= 95) cond = "Storm";
                         std::string summary =
                             std::to_string((int) temp_f) + "F " + cond;
+                        id(immich_weather_failures) = 0;
                         id(immich_weather_summary) = summary;
                         id(immich_weather_text).publish_state(summary);
                         ESP_LOGI("immich_frame", "Weather: %s",
@@ -1043,6 +1063,7 @@ script:
                   then:
                     - lambda: |-
                         id(immich_weather_fetching) = false;
+                        id(immich_weather_failures) += 1;
                         id(immich_weather_summary) = "";
                         id(immich_weather_text).publish_state("");
                         ESP_LOGW("immich_frame",

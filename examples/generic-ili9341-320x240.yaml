@@ -37,6 +37,9 @@ substitutions:
   # downloaded on demand (the old behaviour). With double_buffer
   # off that is one 320x240 RGB565 buffer (~150 KB) instead of two.
   prefetch_count: "0"
+  # The clock + weather overlay is LVGL-only; this display-lambda
+  # example has no labels to show it on, so don't fetch weather.
+  show_clock_weather: "false"
 
 packages:
   immich_frame:

@@ -117,7 +117,7 @@ All of it is YAML substitutions in the device file — no C++ to edit:
 | `immich_search_style` | `legacy` | `legacy` = flat body (`albumIds`, `type`, …). `filter` = Immich ≥ 3.2 body (`{"filter": {"albumIds": {"any": [...]}, "type": {"eq": "IMAGE"}}}`); flat fields must not be mixed with `filter`. If Immich returns HTTP 400 on search, switch to `filter`. |
 | `image_double_buffer` | — | Removed: the ring gives every slot its own buffer, so the photo on screen is never disturbed by a download into another slot. The old single-image setup needed `double_buffer: true`; the ring images are fixed at `double_buffer: false`. |
 | `prefetch_count` | `3` | Photos cached ahead of the one on screen (0–3). 3 = instant advance on a board with PSRAM. 0 = old behaviour (one slot, download on demand) — use on RAM-tight boards without PSRAM; see [RAM and the prefetch ring](#ram-and-the-prefetch-ring). Above 3 is clamped to 3 at runtime. |
-| `show_clock_weather` | `false` | `"true"` shows the clock + weather overlay (LVGL package only). The Waveshare 5B example turns it on. |
+| `show_clock_weather` | `true` | `"true"` shows the clock + weather overlay (LVGL package only). Set `"false"` to hide it (or if the frame has no internet for NTP / Open-Meteo). |
 | `clock_timezone` | `America/New_York` | IANA timezone for the clock overlay. |
 | `weather_zip` | `10001` | US ZIP code for the Open-Meteo weather lookup (default: New York City). Resolved to coordinates at runtime via Open-Meteo's geocoding API — no key needed. If the ZIP is in a different timezone, set `clock_timezone` to match. |
 
@@ -147,7 +147,7 @@ Lowering `prefetch_count` shrinks the ring in use (the 4 components still exist 
 
 ## Clock and weather
 
-Set `show_clock_weather: "true"` (the Waveshare 5B example does) for a Google Home photo-frame style overlay in the bottom-left corner: the time in large text and the current weather below it, e.g. `14:32` / `42F Cloudy`.
+The overlay is on by default (`show_clock_weather: "true"`, LVGL package only): a Google Home photo-frame style overlay in the bottom-left corner with the time in large text and the current weather below it, e.g. `14:32` / `42F Cloudy`. Set `show_clock_weather: "false"` in your device YAML to hide it.
 
 - **Clock:** SNTP — no Home Assistant needed. Timezone from the `clock_timezone` substitution (IANA name, default `America/New_York`). The clock shows nothing until the first SNTP sync, a few seconds after WiFi connects, and refreshes every 30 seconds.
 - **Weather:** [Open-Meteo](https://open-meteo.com/) (`https://api.open-meteo.com/v1/forecast?...&current=temperature_2m,weather_code&temperature_unit=fahrenheit`) — no API key, no account. Location from the `weather_zip` substitution (default `10001`, New York City): the ZIP is resolved to coordinates once per boot via Open-Meteo's geocoding API (`https://geocoding-api.open-meteo.com/v1/search?name=...`), then the forecast is fetched for those coordinates. Refreshed every 30 minutes, and once shortly after boot if no reading has landed yet. WMO weather codes are mapped to short text (`Clear`, `Rain`, `Snow`, `Storm`, …). The weather label stays blank if the request fails.
@@ -169,6 +169,24 @@ Status at time of writing (2026-12-11, ESPHome 2026.11.2): `python3 tests/valida
 Compile caught and fixed two real bugs that config validation missed (`TemplateSelect` has no `.state`, use `current_option()`; `WiFi.isConnected()` is not available in lambdas, use the `wifi.connected:` condition). The 5B example has since been flashed on real hardware and run against a live Immich server — that first live run caught another real bug config validation cannot see: ESPHome's 1kB default response buffer truncated the search reply, so the queue stayed empty and the screen stayed grey (see Troubleshooting). The Waveshare display pins for the 800×480 example are from the ESPHome PR example for this board family, not yet verified on a 5B.
 
 ## Troubleshooting
+
+**No clock or weather in the bottom-left corner.** The overlay is
+gated by the `show_clock_weather` substitution. It defaults to
+`"true"` now, but it used to default to `"false"` with only the
+Waveshare 5B example turning it on — so a device YAML pasted into
+the dashboard before the overlay existed has no
+`show_clock_weather` line and the overlay silently never appeared
+(both labels stay blank, because the same gate controls the label
+updates, the ZIP geocoding, and the weather fetch). Update with
+`refresh: 0s` + Install and it appears; no YAML change needed. If
+the clock shows but the weather stays blank, the frame can't reach
+Open-Meteo (or the ZIP didn't resolve): the log shows
+`Geocoding request failed` / `Open-Meteo request failed`, retries
+promptly a few times, then backs off to the 30-minute interval. If
+neither shows and the overlay is enabled, the frame likely has no
+internet at all — SNTP and Open-Meteo both need it, while Immich
+on the LAN does not. Set `weather_zip` to your own ZIP (default is
+New York City, `10001`) and `clock_timezone` to match.
 
 **Vertical coloured stripes around the photo, and the log repeats
 `lv_draw_sw_transform: Color format 0x12 is not enabled`.** The

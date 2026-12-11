@@ -301,8 +301,13 @@ interval:
                 id: immich_weather_label
                 text: !lambda |-
                   return id(immich_weather_summary);
+            # Retry an empty summary promptly at boot, but stop
+            # after 5 consecutive failures (no internet, bad ZIP) —
+            # the core package's 30-minute interval keeps trying,
+            # and a success resets the failure count.
             - if:
                 condition:
-                  lambda: 'return id(immich_weather_summary).empty();'
+                  lambda: 'return id(immich_weather_summary).empty() &&
+                             id(immich_weather_failures) < 5;'
                 then:
                   - script.execute: immich_fetch_weather
