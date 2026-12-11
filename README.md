@@ -170,6 +170,20 @@ Compile caught and fixed two real bugs that config validation missed (`TemplateS
 
 ## Troubleshooting
 
+**Vertical coloured stripes around the photo, and the log repeats
+`lv_draw_sw_transform: Color format 0x12 is not enabled`.** The
+zoomed backdrop needs LVGL's software image transform for RGB565
+photos, and in LVGL 9 that transform is only compiled when both
+`LV_DRAW_SW_SUPPORT_RGB565` and `LV_DRAW_SW_SUPPORT_RGB565A8` are
+enabled — ESPHome enables only the first, so the transform draws
+nothing and the backdrop area keeps stale buffer contents (the
+stripes), while each redraw takes ~1.7s. Fixed in the LVGL package:
+it adds the build flag `-DLV_DRAW_SW_SUPPORT_RGB565A8=1`, which
+ESPHome honours by leaving that define out of its generated
+`lv_conf.h`. Update with `refresh: 0s` + Install; no YAML change
+needed. The foreground photo itself is unaffected — it needs no
+transform, which is why it always displayed fine.
+
 **Grey screen, no photo, log shows `Response body is larger than
 max_response_buffer_size` and `json: Parse error: IncompleteInput`.**
 ESPHome's `http_request` only keeps 1kB of a response by default,

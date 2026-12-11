@@ -39,6 +39,23 @@
 # This package deliberately does not name a touchscreen id, because
 # the id differs per device.
 
+# The zoomed backdrop needs LVGL's software image transform for
+# RGB565 sources. In LVGL 9 that transform case is compiled only
+# when BOTH LV_DRAW_SW_SUPPORT_RGB565 and
+# LV_DRAW_SW_SUPPORT_RGB565A8 are 1 — but ESPHome enables only the
+# first (it adds RGB565A8 only for transparent images, and our
+# photos are opaque JPEGs). Without the second flag the transform
+# hits its default case, logs "Color format 0x12 is not enabled"
+# once per row, draws nothing, and the backdrop area keeps stale
+# draw-buffer contents — the vertical coloured stripes around the
+# photo — while each redraw takes ~1.7s. This build flag supplies
+# the missing define: ESPHome leaves any define named in
+# build_flags out of its generated lv_conf.h, so the flag's value
+# (1) wins. Verified in the generated lv_conf.h after compile.
+esphome:
+  build_flags:
+    - "-DLV_DRAW_SW_SUPPORT_RGB565A8=1"
+
 lvgl:
   # Belt and braces with the black base object below: the display's
   # bottom layer is black too, so nothing light ever shows through.
