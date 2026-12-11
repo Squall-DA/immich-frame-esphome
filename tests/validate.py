@@ -79,6 +79,36 @@ def main():
     check("core: no api key in a URL", "apiKey=" not in core_text and "?key=" not in core_text)
     check("core: scripts present",
           "immich_fetch_batch" in core_text and "immich_show_next" in core_text)
+    check("core: prefetch ring of 4 online_image slots",
+          all(f"immich_photo_{i}" in core_text for i in range(4)))
+    check("core: prefetch_count substitution",
+          "prefetch_count" in core_text)
+    check("core: ring images not double-buffered",
+          "double_buffer: false" in core_text)
+    check("core: no single immich_photo image left",
+          "id: immich_photo\n" not in core_text)
+    check("core: no image_double_buffer substitution left",
+          "image_double_buffer" not in core_text)
+    check("core: clock/weather present",
+          "immich_clock_time" in core_text and "immich_fetch_weather" in core_text
+          and "open-meteo.com" in core_text)
+    check("core: weather is ZIP-based",
+          "weather_zip" in core_text and "immich_geocode_weather" in core_text
+          and "geocoding-api.open-meteo.com" in core_text)
+    check("core: no lat/lon weather substitutions left",
+          "  weather_lat:" not in core_text and "  weather_lon:" not in core_text)
+
+    # No home-location defaults: the old lat/lon substitutions are
+    # gone (checked above) and the location is a ZIP code. The old
+    # values are deliberately NOT listed here as string literals —
+    # putting them in this test would keep them in the repo.
+
+    lvgl_text = (ROOT / "packages" / "immich_frame_lvgl.yaml").read_text(encoding="utf-8")
+    check("lvgl: backdrop widgets present",
+          all(f"immich_backdrop_{i}" in lvgl_text for i in range(4)))
+    check("lvgl: layout script present", "immich_update_layout" in lvgl_text)
+    check("lvgl: no grey screen background",
+          "immich_bg_base" in lvgl_text and "disp_bg_color" not in lvgl_text)
 
     # ESPHome config check, if available. Prefer the esphome next to
     # the Python running this script (e.g. the project .venv), then PATH.
@@ -113,7 +143,8 @@ def main():
         ]:
             with tempfile.TemporaryDirectory() as tmp:
                 tmp_root = Path(tmp) / "immich-frame-esphome"
-                shutil.copytree(ROOT, tmp_root, ignore=shutil.ignore_patterns(".esphome"))
+                shutil.copytree(ROOT, tmp_root, ignore=shutil.ignore_patterns(
+                    ".esphome", ".venv", "__pycache__"))
                 # ESPHome resolves secrets.yaml next to the device file.
                 (tmp_root / "secrets.yaml").write_text(dummy_secrets, encoding="utf-8")
                 (tmp_root / "examples" / "secrets.yaml").write_text(

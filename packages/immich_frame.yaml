@@ -5,15 +5,24 @@
 #     a batch fetched from your self-hosted Immich server.
 #   * The batch comes from POST /api/search/random (Immich v1/v2/v3).
 #     GET /assets/random was removed in Immich v3 — do not use it.
-#   * The photo itself is downloaded and decoded by ESPHome's stock
+#   * Each photo is downloaded and decoded by ESPHome's stock
 #     `online_image` component (JPEG -> RGB565/RGB/GRAYSCALE/BINARY),
 #     exactly like any other online image in ESPHome.
+#   * Photos live in a ring of 4 `online_image` slots (1 shown + up to 3
+#     prefetched, see `prefetch_count`). While one slot is on screen the
+#     next ones are already downloading, so advancing is instant — the
+#     next photo is decoded and waiting instead of fetched on demand.
+#     Each slot has its own buffer, so the photo on screen is never
+#     disturbed by a download into another slot; that is why the ring
+#     images use `double_buffer: false` (the old single-image setup
+#     needed it, the ring does not).
 #   * Rendering is NOT in this file. Include one rendering package:
 #       - packages/immich_frame_lvgl.yaml   (recommended: any LVGL display)
-#       - or draw id(immich_photo) in your own display lambda (see examples)
+#       - or draw the current slot in your own display lambda (see the
+#         ILI9341 example — it picks the slot with `immich_current_slot`)
 #     That is what makes this work with *any* display ESPHome supports:
 #     the display is configured normally in the device file, this package
-#     only supplies the photo.
+#     only supplies the photos.
 #
 # How to use it (device file)
 #   packages:
@@ -64,14 +73,28 @@ substitutions:
   # RGB565 for colour displays. GRAYSCALE for greyscale, BINARY for
   # 1-bit / e-paper. RGB111 is NOT usable with LVGL images.
   image_type: "RGB565"
-  # Keep the current photo on screen while the next one downloads.
-  # Costs 2x image RAM (800x480 RGB565 = ~768 KB per buffer). Turn off
-  # on RAM-tight boards.
-  image_double_buffer: "true"
+  # Photos cached ahead of the one on screen (0-3). The ring always has
+  # 4 slots (1 shown + 3 cached); this only sets how many lookahead
+  # slots are actually filled. 3 = instant advance on a board with
+  # PSRAM. 0 = old behaviour (one slot, download on demand) — use on
+  # RAM-tight boards without PSRAM; see README "RAM and the prefetch
+  # ring". A value above 3 is clamped to 3 at runtime.
+  prefetch_count: "3"
+  # --- Clock / weather overlay (LVGL package only) ---
+  # "true" shows a clock + weather overlay (Google Home photo-frame
+  # style) in the bottom-left corner; "false" hides it. Off by default;
+  # the Waveshare 5B example turns it on.
+  show_clock_weather: "false"
+  clock_timezone: "America/New_York"   # IANA timezone for the clock
+  # US ZIP code for the weather lookup, resolved to coordinates at
+  # runtime via Open-Meteo's geocoding API (no key needed).
+  # Default is New York City. If the ZIP is in a different timezone,
+  # also set clock_timezone above to match.
+  weather_zip: "10001"
 
 # Stock components this package relies on. `json:` is needed for the
-# Immich search response; `http_request:` for the search POST and for
-# online_image downloads.
+# Immich search response and the Open-Meteo weather reply; `http_request:`
+# for the search POST, the weather GET and for online_image downloads.
 json:
 
 http_request:
@@ -79,6 +102,13 @@ http_request:
   timeout: 15s
   verify_ssl: false   # Immich is normally plain HTTP on the LAN.
                       # Set true + a valid cert if yours is HTTPS.
+
+# Clock for the overlay. SNTP needs no Home Assistant; the timezone
+# comes from the `clock_timezone` substitution above.
+time:
+  - platform: sntp
+    id: immich_clock_time
+    timezone: ${clock_timezone}
 
 globals:
   - id: immich_queue_csv
@@ -105,14 +135,103 @@ globals:
     type: int
     restore_value: no
     initial_value: '0'
+  # --- Prefetch ring (4 slots: 1 shown + 3 cached) ---
+  # Which slot is on screen right now (0-3).
+  - id: immich_current_slot
+    type: int
+    restore_value: no
+    initial_value: '0'
+  # Per-slot state, 2 bits per slot: 0 empty, 1 downloading, 2 ready,
+  # 3 download failed. Slot s reads (state >> (2*s)) & 3.
+  - id: immich_slot_state
+    type: int
+    restore_value: no
+    initial_value: '0'
+  # Asset ID held by each slot ("" = slot holds nothing yet).
+  - id: immich_slot0_id
+    type: std::string
+    restore_value: no
+    initial_value: '""'
+  - id: immich_slot1_id
+    type: std::string
+    restore_value: no
+    initial_value: '""'
+  - id: immich_slot2_id
+    type: std::string
+    restore_value: no
+    initial_value: '""'
+  - id: immich_slot3_id
+    type: std::string
+    restore_value: no
+    initial_value: '""'
+  # Set when Next (or the timer) asked for an advance but the next
+  # photo was still downloading — the next finished download then
+  # advances immediately instead of waiting for the next minute tick.
+  - id: immich_advance_pending
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+  # --- LVGL layout (read by packages/immich_frame_lvgl.yaml) ---
+  # Set to true whenever the shown photo or a cached photo changes;
+  # the LVGL package picks it up within ~1s and recomputes the
+  # backdrop zoom / portrait diptych. This flag is the only link
+  # between the two packages, so the core stays LVGL-free (the
+  # display-lambda example does not include the LVGL package).
+  - id: immich_layout_dirty
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+  # Cover zoom for the backdrop (LVGL zoom units, 256 = 1.0x),
+  # computed from the current photo's decoded size.
+  - id: immich_backdrop_zoom
+    type: int
+    restore_value: no
+    initial_value: '256'
+  # True when the current photo AND the next cached photo are both
+  # portrait — the LVGL package then shows them side by side.
+  - id: immich_diptych
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+  # The next slot when diptych is on, -1 otherwise.
+  - id: immich_diptych_slot
+    type: int
+    restore_value: no
+    initial_value: '-1'
+  # --- Weather overlay ---
+  # Short summary like "42F Cloudy" ("" = none yet / disabled).
+  - id: immich_weather_summary
+    type: std::string
+    restore_value: no
+    initial_value: '""'
+  - id: immich_weather_fetching
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+  # Coordinates resolved from weather_zip at runtime (geocoding API).
+  # 0,0 + false = not resolved yet.
+  - id: immich_weather_lat
+    type: float
+    restore_value: no
+    initial_value: '0.0f'
+  - id: immich_weather_lon
+    type: float
+    restore_value: no
+    initial_value: '0.0f'
+  - id: immich_weather_geocoded
+    type: bool
+    restore_value: no
+    initial_value: 'false'
 
-# The photo. URL is a placeholder — it is replaced by
-# online_image.set_url on the first fetch. `resize` is what makes one
+# The photos. URLs are placeholders — they are replaced by
+# set_url() when a slot is filled. `resize` is what makes one
 # config work at any display size: the image is scaled to fit inside
 # WIDTHxHEIGHT, aspect ratio preserved (letterboxed, not cropped).
+# `double_buffer: false`: each slot has its own buffer, so the photo
+# on screen is never disturbed by a download into another slot.
 image:
   - platform: online_image
-    id: immich_photo
+    id: immich_photo_0
     url: "https://example.com/placeholder.jpg"
     format: JPEG
     type: ${image_type}
@@ -120,18 +239,149 @@ image:
     request_headers:
       x-api-key: "${immich_api_key}"
     update_interval: never
-    double_buffer: ${image_double_buffer}
+    double_buffer: false
     buffer_size: 65536
     on_download_finished:
       - lambda: |-
-          ESP_LOGI("immich_frame", "Photo downloaded");
-          id(immich_status).publish_state("Showing photo");
+          id(immich_slot_state) = (id(immich_slot_state) & ~(3 << 0)) | (2 << 0);
+          id(immich_layout_dirty) = true;
+          id(immich_queue_remaining).update();
+          if (id(immich_current_slot) == 0) {
+            id(immich_status).publish_state("Showing photo");
+          }
+          ESP_LOGI("immich_frame", "Photo downloaded (slot 0)");
+          if (id(immich_advance_pending)) {
+            id(immich_advance_pending) = false;
+            id(immich_show_next).execute();
+          } else if (!id(immich_paused).state &&
+                     id(immich_minutes_elapsed) >=
+                         (int) id(immich_interval_minutes).state) {
+            // Slideshow was due while this photo was downloading.
+            id(immich_show_next).execute();
+          }
     on_error:
       - lambda: |-
-          id(immich_last_error) = "Photo download failed";
-          id(immich_status).publish_state(id(immich_last_error));
-          ESP_LOGW("immich_frame", "Photo download failed for %s",
-                   id(immich_current_id).c_str());
+          id(immich_slot_state) = (id(immich_slot_state) & ~(3 << 0)) | (3 << 0);
+          id(immich_queue_remaining).update();
+          ESP_LOGW("immich_frame", "Photo download failed (slot 0)");
+          if (id(immich_current_slot) == 0) {
+            id(immich_last_error) = "Photo download failed";
+            id(immich_status).publish_state(id(immich_last_error));
+          }
+          // A failed slot is refilled on the next advance (see
+          // immich_refill_ring) — never here, or a down Immich server
+          // would loop refilling forever.
+  - platform: online_image
+    id: immich_photo_1
+    url: "https://example.com/placeholder.jpg"
+    format: JPEG
+    type: ${image_type}
+    resize: ${display_width}x${display_height}
+    request_headers:
+      x-api-key: "${immich_api_key}"
+    update_interval: never
+    double_buffer: false
+    buffer_size: 65536
+    on_download_finished:
+      - lambda: |-
+          id(immich_slot_state) = (id(immich_slot_state) & ~(3 << 2)) | (2 << 2);
+          id(immich_layout_dirty) = true;
+          id(immich_queue_remaining).update();
+          if (id(immich_current_slot) == 1) {
+            id(immich_status).publish_state("Showing photo");
+          }
+          ESP_LOGI("immich_frame", "Photo downloaded (slot 1)");
+          if (id(immich_advance_pending)) {
+            id(immich_advance_pending) = false;
+            id(immich_show_next).execute();
+          } else if (!id(immich_paused).state &&
+                     id(immich_minutes_elapsed) >=
+                         (int) id(immich_interval_minutes).state) {
+            id(immich_show_next).execute();
+          }
+    on_error:
+      - lambda: |-
+          id(immich_slot_state) = (id(immich_slot_state) & ~(3 << 2)) | (3 << 2);
+          id(immich_queue_remaining).update();
+          ESP_LOGW("immich_frame", "Photo download failed (slot 1)");
+          if (id(immich_current_slot) == 1) {
+            id(immich_last_error) = "Photo download failed";
+            id(immich_status).publish_state(id(immich_last_error));
+          }
+  - platform: online_image
+    id: immich_photo_2
+    url: "https://example.com/placeholder.jpg"
+    format: JPEG
+    type: ${image_type}
+    resize: ${display_width}x${display_height}
+    request_headers:
+      x-api-key: "${immich_api_key}"
+    update_interval: never
+    double_buffer: false
+    buffer_size: 65536
+    on_download_finished:
+      - lambda: |-
+          id(immich_slot_state) = (id(immich_slot_state) & ~(3 << 4)) | (2 << 4);
+          id(immich_layout_dirty) = true;
+          id(immich_queue_remaining).update();
+          if (id(immich_current_slot) == 2) {
+            id(immich_status).publish_state("Showing photo");
+          }
+          ESP_LOGI("immich_frame", "Photo downloaded (slot 2)");
+          if (id(immich_advance_pending)) {
+            id(immich_advance_pending) = false;
+            id(immich_show_next).execute();
+          } else if (!id(immich_paused).state &&
+                     id(immich_minutes_elapsed) >=
+                         (int) id(immich_interval_minutes).state) {
+            id(immich_show_next).execute();
+          }
+    on_error:
+      - lambda: |-
+          id(immich_slot_state) = (id(immich_slot_state) & ~(3 << 4)) | (3 << 4);
+          id(immich_queue_remaining).update();
+          ESP_LOGW("immich_frame", "Photo download failed (slot 2)");
+          if (id(immich_current_slot) == 2) {
+            id(immich_last_error) = "Photo download failed";
+            id(immich_status).publish_state(id(immich_last_error));
+          }
+  - platform: online_image
+    id: immich_photo_3
+    url: "https://example.com/placeholder.jpg"
+    format: JPEG
+    type: ${image_type}
+    resize: ${display_width}x${display_height}
+    request_headers:
+      x-api-key: "${immich_api_key}"
+    update_interval: never
+    double_buffer: false
+    buffer_size: 65536
+    on_download_finished:
+      - lambda: |-
+          id(immich_slot_state) = (id(immich_slot_state) & ~(3 << 6)) | (2 << 6);
+          id(immich_layout_dirty) = true;
+          id(immich_queue_remaining).update();
+          if (id(immich_current_slot) == 3) {
+            id(immich_status).publish_state("Showing photo");
+          }
+          ESP_LOGI("immich_frame", "Photo downloaded (slot 3)");
+          if (id(immich_advance_pending)) {
+            id(immich_advance_pending) = false;
+            id(immich_show_next).execute();
+          } else if (!id(immich_paused).state &&
+                     id(immich_minutes_elapsed) >=
+                         (int) id(immich_interval_minutes).state) {
+            id(immich_show_next).execute();
+          }
+    on_error:
+      - lambda: |-
+          id(immich_slot_state) = (id(immich_slot_state) & ~(3 << 6)) | (3 << 6);
+          id(immich_queue_remaining).update();
+          ESP_LOGW("immich_frame", "Photo download failed (slot 3)");
+          if (id(immich_current_slot) == 3) {
+            id(immich_last_error) = "Photo download failed";
+            id(immich_status).publish_state(id(immich_last_error));
+          }
 
 text_sensor:
   - platform: template
@@ -149,6 +399,13 @@ text_sensor:
       return id(immich_last_error).empty() ? std::string("OK")
                                            : id(immich_last_error);
     update_interval: never
+  - platform: template
+    id: immich_weather_text
+    name: "Immich frame weather"
+    icon: "mdi:weather-cloudy"
+    lambda: |-
+      return id(immich_weather_summary);
+    update_interval: never
 
 sensor:
   - platform: template
@@ -165,11 +422,21 @@ sensor:
     icon: "mdi:format-list-numbered"
     accuracy_decimals: 0
     lambda: |-
+      // IDs still waiting in the Immich batch queue, plus photos
+      // already cached in the ring (downloading or ready). A failed
+      // slot counts as neither — it holds no usable photo.
+      float n = 0;
       std::string q = id(immich_queue_csv);
-      if (q.empty()) return 0.0f;
-      int n = 1;
-      for (char c : q) if (c == ',') n++;
-      return (float) n;
+      if (!q.empty()) {
+        n = 1;
+        for (char c : q) if (c == ',') n++;
+      }
+      int st = id(immich_slot_state);
+      for (int i = 0; i < 4; i++) {
+        int s = (st >> (2 * i)) & 3;
+        if (s == 1 || s == 2) n += 1;
+      }
+      return n;
     update_interval: never
 
 switch:
@@ -233,45 +500,210 @@ button:
             - script.execute: immich_fetch_batch
 
 script:
+  # Advance to the next photo. In ring mode this is instant when the
+  # next slot is already downloaded: it just makes that slot current
+  # (the LVGL package / display lambda picks the change up) and the
+  # refill step below restocks the ring behind it. If the next photo
+  # is still downloading, the current photo simply stays until the
+  # download finishes, which then advances at once (see
+  # immich_advance_pending in the on_download_finished hooks).
+  # With prefetch_count 0 there is no ring — the current slot is
+  # replaced with the next queue ID, as the old single-image code did.
   - id: immich_show_next
     mode: single
     then:
       - lambda: |-
-          std::string q = id(immich_queue_csv);
-          if (q.empty()) {
-            ESP_LOGI("immich_frame", "Queue empty, fetching a new batch");
-            // Skip if a fetch is already in flight (the script's mode
-            // is `single`, so a second execute would only log a warning).
-            if (!id(immich_fetching)) id(immich_fetch_batch).execute();
+          int cur = id(immich_current_slot);
+          int cur_state = (id(immich_slot_state) >> (2 * cur)) & 3;
+          // Pop the next ID off the queue, skipping IDs already held
+          // by a slot (a fresh batch can overlap the previous one).
+          // Leaves the popped ID in `asset`, "" when the queue is dry.
+          // NOTE: this block is written out twice below (ring advance
+          // and single-slot mode) because ESPHome YAML has no way to
+          // share one lambda between two branches.
+          if (${prefetch_count} == 0) {
+            std::string asset;
+            {
+              std::string q = id(immich_queue_csv);
+              while (!q.empty()) {
+                size_t comma = q.find(',');
+                std::string cand = (comma == std::string::npos)
+                    ? q : q.substr(0, comma);
+                q = (comma == std::string::npos)
+                    ? std::string("") : q.substr(comma + 1);
+                if (cand.empty()) continue;
+                if (cand == id(immich_slot0_id) ||
+                    cand == id(immich_slot1_id) ||
+                    cand == id(immich_slot2_id) ||
+                    cand == id(immich_slot3_id)) continue;
+                asset = cand;
+                break;
+              }
+              id(immich_queue_csv) = q;
+            }
+            if (!asset.empty()) {
+              std::string url = std::string("${immich_url}") +
+                  "/api/assets/" + asset +
+                  "/thumbnail?size=${thumbnail_size}";
+              switch (cur) {
+                case 0:
+                  id(immich_slot0_id) = asset;
+                  id(immich_photo_0).set_url(url);
+                  id(immich_photo_0).update_if(true);
+                  break;
+                case 1:
+                  id(immich_slot1_id) = asset;
+                  id(immich_photo_1).set_url(url);
+                  id(immich_photo_1).update_if(true);
+                  break;
+                case 2:
+                  id(immich_slot2_id) = asset;
+                  id(immich_photo_2).set_url(url);
+                  id(immich_photo_2).update_if(true);
+                  break;
+                default:
+                  id(immich_slot3_id) = asset;
+                  id(immich_photo_3).set_url(url);
+                  id(immich_photo_3).update_if(true);
+                  break;
+              }
+              id(immich_slot_state) =
+                  (id(immich_slot_state) & ~(3 << (2 * cur))) | (1 << (2 * cur));
+              id(immich_current_id) = asset;
+              id(immich_minutes_elapsed) = 0;
+              id(immich_photos_shown) += 1;
+              id(immich_current_photo).publish_state(asset);
+              id(immich_photos_shown_sensor).publish_state(
+                  (float) id(immich_photos_shown));
+              id(immich_queue_remaining).update();
+              id(immich_layout_dirty) = true;
+              ESP_LOGI("immich_frame", "Showing asset %s (slot %d)",
+                       asset.c_str(), cur);
+            } else if (!id(immich_fetching)) {
+              ESP_LOGI("immich_frame", "Queue empty, fetching a new batch");
+              id(immich_fetch_batch).execute();
+            }
             return;
           }
-          size_t comma = q.find(',');
-          std::string asset_id = (comma == std::string::npos)
-              ? q : q.substr(0, comma);
-          std::string rest = (comma == std::string::npos)
-              ? std::string("") : q.substr(comma + 1);
-          id(immich_queue_csv) = rest;
-          id(immich_current_id) = asset_id;
-          id(immich_minutes_elapsed) = 0;
-          id(immich_photos_shown) += 1;
-          id(immich_current_photo).publish_state(asset_id);
-          id(immich_photos_shown_sensor).publish_state(
-              (float) id(immich_photos_shown));
-          id(immich_queue_remaining).publish_state(
-              rest.empty() ? 0.0f
-                           : (float) (1 + std::count(rest.begin(), rest.end(), ',')));
-          ESP_LOGI("immich_frame", "Showing asset %s", asset_id.c_str());
-      - if:
-          condition:
-            lambda: 'return !id(immich_current_id).empty();'
-          then:
-            # Standard ESPHome action — re-downloads immediately.
-            - online_image.set_url:
-                id: immich_photo
-                url: !lambda |-
-                  return std::string("${immich_url}") + "/api/assets/" +
-                         id(immich_current_id) +
-                         "/thumbnail?size=${thumbnail_size}";
+          // Ring mode: a photo is showing — look for the next ready
+          // slot in ring order. Failed and still-downloading slots
+          // are skipped, never waited on.
+          if (cur_state == 2) {
+            for (int k = 1; k <= 3; k++) {
+              int s = (cur + k) % 4;
+              if (((id(immich_slot_state) >> (2 * s)) & 3) == 2) {
+                std::string nid;
+                switch (s) {
+                  case 0: nid = id(immich_slot0_id); break;
+                  case 1: nid = id(immich_slot1_id); break;
+                  case 2: nid = id(immich_slot2_id); break;
+                  default: nid = id(immich_slot3_id); break;
+                }
+                id(immich_current_slot) = s;
+                id(immich_current_id) = nid;
+                id(immich_minutes_elapsed) = 0;
+                id(immich_photos_shown) += 1;
+                id(immich_current_photo).publish_state(nid);
+                id(immich_photos_shown_sensor).publish_state(
+                    (float) id(immich_photos_shown));
+                id(immich_queue_remaining).update();
+                id(immich_layout_dirty) = true;
+                id(immich_advance_pending) = false;
+                ESP_LOGI("immich_frame", "Showing asset %s (slot %d)",
+                         nid.c_str(), s);
+                return;
+              }
+            }
+            // Nothing ready ahead yet — advance the moment the next
+            // download lands (see on_download_finished).
+            id(immich_advance_pending) = true;
+            ESP_LOGI("immich_frame",
+                     "Next photo not downloaded yet, waiting");
+          } else {
+            // No photo showing yet (first boot, or the current slot
+            // failed) — the refill step below fills the current slot.
+            ESP_LOGI("immich_frame", "No photo showing yet, refilling");
+          }
+      # Restock the ring behind the photo on screen: fill every
+      # empty/failed slot from the current one out to prefetch_count.
+      - script.execute: immich_refill_ring
+
+  # Fill empty/failed ring slots from the queue, nearest first:
+  # the current slot itself (boot / failed current photo), then the
+  # lookahead slots up to prefetch_count. A slot already downloading
+  # or holding a ready photo is left alone. If the queue runs dry, a
+  # fresh batch is fetched (once) and the next refill — triggered by
+  # that fetch — stocks the rest.
+  - id: immich_refill_ring
+    mode: single
+    then:
+      - lambda: |-
+          int p = ${prefetch_count};
+          if (p > 3) p = 3;
+          if (p < 0) p = 0;
+          int cur = id(immich_current_slot);
+          for (int k = 0; k <= p; k++) {
+            int s = (cur + k) % 4;
+            int st = (id(immich_slot_state) >> (2 * s)) & 3;
+            if (st == 1 || st == 2) continue;  // downloading / ready
+            std::string asset;
+            {
+              std::string q = id(immich_queue_csv);
+              while (!q.empty()) {
+                size_t comma = q.find(',');
+                std::string cand = (comma == std::string::npos)
+                    ? q : q.substr(0, comma);
+                q = (comma == std::string::npos)
+                    ? std::string("") : q.substr(comma + 1);
+                if (cand.empty()) continue;
+                if (cand == id(immich_slot0_id) ||
+                    cand == id(immich_slot1_id) ||
+                    cand == id(immich_slot2_id) ||
+                    cand == id(immich_slot3_id)) continue;
+                asset = cand;
+                break;
+              }
+              id(immich_queue_csv) = q;
+            }
+            if (asset.empty()) {
+              if (!id(immich_fetching)) {
+                ESP_LOGI("immich_frame",
+                         "Queue empty while refilling, fetching a new batch");
+                id(immich_fetch_batch).execute();
+              }
+              break;
+            }
+            std::string url = std::string("${immich_url}") +
+                "/api/assets/" + asset +
+                "/thumbnail?size=${thumbnail_size}";
+            switch (s) {
+              case 0:
+                id(immich_slot0_id) = asset;
+                id(immich_photo_0).set_url(url);
+                id(immich_photo_0).update_if(true);
+                break;
+              case 1:
+                id(immich_slot1_id) = asset;
+                id(immich_photo_1).set_url(url);
+                id(immich_photo_1).update_if(true);
+                break;
+              case 2:
+                id(immich_slot2_id) = asset;
+                id(immich_photo_2).set_url(url);
+                id(immich_photo_2).update_if(true);
+                break;
+              default:
+                id(immich_slot3_id) = asset;
+                id(immich_photo_3).set_url(url);
+                id(immich_photo_3).update_if(true);
+                break;
+            }
+            id(immich_slot_state) =
+                (id(immich_slot_state) & ~(3 << (2 * s))) | (1 << (2 * s));
+            ESP_LOGI("immich_frame", "Prefetching asset %s (slot %d)",
+                     asset.c_str(), s);
+          }
+          id(immich_queue_remaining).update();
 
   - id: immich_fetch_batch
     mode: single
@@ -355,7 +787,7 @@ script:
                 # queue stays empty and the screen stays grey. 64kB
                 # leaves ample headroom (see Troubleshooting in README).
                 # NOTE: this is a per-request option, not a top-level
-                # http_request: option — putting it there fails config
+                # http_request option — putting it there fails config
                 # validation ("invalid option for [http_request]").
                 max_response_buffer_size: 64kB
                 on_response:
@@ -385,15 +817,21 @@ script:
                           for (JsonObject asset : arr) {
                             if (!asset["id"].is<const char*>()) continue;
                             std::string asset_id = asset["id"].as<std::string>();
+                            // Skip the photo on screen and any photo
+                            // already cached in a ring slot — a fresh
+                            // random batch can overlap the previous one.
                             if (asset_id.empty() ||
-                                asset_id == id(immich_current_id)) continue;
+                                asset_id == id(immich_slot0_id) ||
+                                asset_id == id(immich_slot1_id) ||
+                                asset_id == id(immich_slot2_id) ||
+                                asset_id == id(immich_slot3_id)) continue;
                             if (!queue.empty()) queue += ",";
                             queue += asset_id;
                             added++;
                           }
                         }
                         id(immich_queue_csv) = queue;
-                        id(immich_queue_remaining).publish_state((float) added);
+                        id(immich_queue_remaining).update();
                         if (added == 0) {
                           id(immich_last_error) = "No photos matched the filter";
                           id(immich_status).publish_state(id(immich_last_error));
@@ -411,6 +849,154 @@ script:
                         id(immich_last_error) = "Immich search failed (network/DNS)";
                         id(immich_status).publish_state(id(immich_last_error));
 
+  # Geocode the configured ZIP code to coordinates (Open-Meteo
+  # geocoding API, no key). Runs once per boot — the ZIP is a
+  # compile-time substitution, so the coordinates never change at
+  # runtime. On success it stores lat/lon and chains straight into
+  # immich_fetch_weather; on failure it leaves geocoded false so the
+  # next 30-minute tick retries.
+  - id: immich_geocode_weather
+    mode: single
+    then:
+      - if:
+          condition:
+            and:
+              - lambda: 'return ${show_clock_weather};'
+              - lambda: 'return !id(immich_weather_fetching);'
+              - lambda: 'return !id(immich_weather_geocoded);'
+              - wifi.connected:
+          then:
+            - lambda: 'id(immich_weather_fetching) = true;'
+            - http_request.get:
+                url: !lambda |-
+                  return std::string("https://geocoding-api.open-meteo.com/v1/search?name=${weather_zip}&count=1&language=en&format=json");
+                capture_response: true
+                max_response_buffer_size: 8kB
+                on_response:
+                  then:
+                    - lambda: |-
+                        id(immich_weather_fetching) = false;
+                        if (response->status_code != 200) {
+                          ESP_LOGW("immich_frame",
+                                   "Geocoding HTTP %d",
+                                   response->status_code);
+                          return;
+                        }
+                        auto doc = json::parse_json(body);
+                        if (doc.isNull() ||
+                            !doc["results"].is<JsonArray>() ||
+                            doc["results"].size() == 0) {
+                          ESP_LOGW("immich_frame",
+                                   "Geocoding: no result for ZIP %s",
+                                   "${weather_zip}");
+                          return;
+                        }
+                        JsonObject first = doc["results"][0];
+                        if (!first["latitude"].is<float>() ||
+                            !first["longitude"].is<float>()) {
+                          ESP_LOGW("immich_frame",
+                                   "Geocoding: bad result JSON");
+                          return;
+                        }
+                        id(immich_weather_lat) =
+                            first["latitude"].as<float>();
+                        id(immich_weather_lon) =
+                            first["longitude"].as<float>();
+                        id(immich_weather_geocoded) = true;
+                        ESP_LOGI("immich_frame",
+                                 "Geocoded ZIP %s to %.4f, %.4f",
+                                 "${weather_zip}",
+                                 id(immich_weather_lat),
+                                 id(immich_weather_lon));
+                    - script.execute: immich_fetch_weather
+                on_error:
+                  then:
+                    - lambda: |-
+                        id(immich_weather_fetching) = false;
+                        ESP_LOGW("immich_frame",
+                                 "Geocoding request failed");
+
+  # Weather for the overlay (Open-Meteo, no API key). Only runs when
+  # the overlay is enabled (`show_clock_weather: "true"`); the LVGL
+  # package also calls it when the summary is still empty, so the
+  # first reading lands within ~30s of boot instead of after the
+  # first 30-minute interval.
+  - id: immich_fetch_weather
+    mode: single
+    then:
+      # ZIP not resolved yet — geocode first; that script chains back
+      # here on success, so this run ends here.
+      - if:
+          condition:
+            lambda: 'return !id(immich_weather_geocoded);'
+          then:
+            - script.execute: immich_geocode_weather
+      - if:
+          condition:
+            and:
+              - lambda: 'return ${show_clock_weather};'
+              - lambda: 'return !id(immich_weather_fetching);'
+              - wifi.connected:
+              - lambda: 'return id(immich_weather_geocoded);'
+          then:
+            - lambda: 'id(immich_weather_fetching) = true;'
+            - http_request.get:
+                url: !lambda |-
+                  char url[192];
+                  snprintf(url, sizeof(url),
+                           "https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f&current=temperature_2m,weather_code&temperature_unit=fahrenheit",
+                           id(immich_weather_lat), id(immich_weather_lon));
+                  return std::string(url);
+                capture_response: true
+                max_response_buffer_size: 4kB
+                on_response:
+                  then:
+                    - lambda: |-
+                        id(immich_weather_fetching) = false;
+                        if (response->status_code != 200) {
+                          ESP_LOGW("immich_frame",
+                                   "Open-Meteo HTTP %d",
+                                   response->status_code);
+                          return;
+                        }
+                        auto doc = json::parse_json(body);
+                        if (doc.isNull() || doc["current"].isNull()) {
+                          ESP_LOGW("immich_frame",
+                                   "Open-Meteo: bad JSON");
+                          return;
+                        }
+                        float temp_f =
+                            doc["current"]["temperature_2m"].as<float>();
+                        int code =
+                            doc["current"]["weather_code"].as<int>();
+                        // WMO weather codes -> short text.
+                        const char *cond = "Cloudy";
+                        if (code == 0) cond = "Clear";
+                        else if (code == 1) cond = "Mostly clear";
+                        else if (code == 2) cond = "Partly cloudy";
+                        else if (code == 3) cond = "Cloudy";
+                        else if (code == 45 || code == 48) cond = "Fog";
+                        else if (code >= 51 && code <= 57) cond = "Drizzle";
+                        else if (code >= 61 && code <= 67) cond = "Rain";
+                        else if (code >= 71 && code <= 77) cond = "Snow";
+                        else if (code >= 80 && code <= 82) cond = "Rain showers";
+                        else if (code == 85 || code == 86) cond = "Snow showers";
+                        else if (code >= 95) cond = "Storm";
+                        std::string summary =
+                            std::to_string((int) temp_f) + "F " + cond;
+                        id(immich_weather_summary) = summary;
+                        id(immich_weather_text).publish_state(summary);
+                        ESP_LOGI("immich_frame", "Weather: %s",
+                                 summary.c_str());
+                on_error:
+                  then:
+                    - lambda: |-
+                        id(immich_weather_fetching) = false;
+                        id(immich_weather_summary) = "";
+                        id(immich_weather_text).publish_state("");
+                        ESP_LOGW("immich_frame",
+                                 "Open-Meteo request failed");
+
 # Slideshow clock: tick once a minute, advance when the configured
 # interval has elapsed and the slideshow is not paused. If the queue
 # runs out, immich_show_next fetches a fresh batch itself.
@@ -426,3 +1012,8 @@ interval:
                          (int) id(immich_interval_minutes).state;
           then:
             - script.execute: immich_show_next
+  # Weather refresh for the overlay (the fetch script itself checks
+  # whether the overlay is enabled, so this is a no-op otherwise).
+  - interval: 30min
+    then:
+      - script.execute: immich_fetch_weather

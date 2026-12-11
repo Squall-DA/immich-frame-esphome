@@ -9,10 +9,10 @@ A digital photo frame for your self-hosted [Immich](https://immich.app) library,
 ## How it works
 
 1. **Pick photos — `http_request` + `json`.** Every batch, the frame POSTs to Immich `POST /api/search/random` with `{"size": 10, "type": "IMAGE", ...}` and optional album / person / favorites filters. Immich v3 removed `GET /assets/random` — that endpoint is not used. The response is a JSON array of assets; the frame queues their IDs (skipping the one currently shown) and shows one at a time.
-2. **Download + decode — stock `online_image`.** The current asset is fetched as `GET /api/assets/{id}/thumbnail?size=preview` with the API key in the `x-api-key` header. ESPHome's `online_image` platform downloads and decodes the JPEG, resizes it to fit your display (`resize: WIDTHxHEIGHT`, aspect preserved), and stores it as RGB565 (or GRAYSCALE / BINARY for other displays). No custom decoder, no bundled image library.
+2. **Download + decode — stock `online_image`.** The assets are fetched as `GET /api/assets/{id}/thumbnail?size=preview` with the API key in the `x-api-key` header, into a ring of 4 `online_image` slots (1 shown + up to 3 prefetched — see `prefetch_count`). While one photo is on screen the next ones are already downloading and decoded, so advancing is instant. ESPHome's `online_image` platform downloads and decodes the JPEG, resizes it to fit your display (`resize: WIDTHxHEIGHT`, aspect preserved), and stores it as RGB565 (or GRAYSCALE / BINARY for other displays). No custom decoder, no bundled image library.
 3. **Render — your display, your way.**
-   - **LVGL (recommended):** a full-screen LVGL image widget. LVGL widgets redraw automatically when the online image changes. Works on any LVGL-capable display.
-   - **Display lambda:** `it.image(x, y, id(immich_photo))` in your display's lambda. Works on every ESPHome display, including ones LVGL does not support. New photos appear on the next display refresh (5s in the example).
+   - **LVGL (recommended):** a full-screen LVGL photo widget. LVGL widgets redraw automatically when the online image changes. Works on any LVGL-capable display. The screen is black (no grey bars): the current photo is shown over a dimmed, zoomed-to-cover copy of itself as a backdrop, and when the current photo and the next cached photo are both portrait they are shown side by side as a diptych. A clock + weather overlay (Google Home photo-frame style) is available — see [Clock and weather](#clock-and-weather).
+   - **Display lambda:** draw the current ring slot (`immich_current_slot` + `immich_photo_0..3`) in your display's lambda. Works on every ESPHome display, including ones LVGL does not support. New photos appear on the next display refresh (5s in the example).
 4. **Control — stock ESPHome entities.** Next photo / Refresh buttons, Pause switch, Slideshow interval number (1–120 min), Photo source select (All / Favorites / Album / Person), plus Current photo / Status / Photos shown / Photos queued sensors. With `api:` these appear in Home Assistant. Without `api:`, add `web_server:` and they work in a browser, or drive Next from a touchscreen tap / physical button. The frame needs Immich, not Home Assistant.
 
 ## What you need
@@ -93,9 +93,9 @@ esphome run examples/waveshare-esp32-s3-touch-lcd-5b-1024x600.yaml
 | File | What it is |
 |---|---|
 | `packages/immich_frame.yaml` | Core: Immich search, queue, slideshow timer, HA entities, `online_image`. Include in every device. |
-| `packages/immich_frame_lvgl.yaml` | LVGL rendering: full-screen photo widget. Include for LVGL displays. |
+| `packages/immich_frame_lvgl.yaml` | LVGL rendering: black base, dimmed zoomed backdrop, photo widgets (one per ring slot), portrait diptych, clock + weather labels. Include for LVGL displays. |
 | `examples/waveshare-esp32-s3-touch-lcd-5.yaml` | Complete LVGL example, 800×480, GT911 touch (tap = next). Pin map from the tested ESPHome `rpi_dpi_rgb` example for this board family — **not yet flashed on a 5B, verify against your schematic**. |
-| `examples/waveshare-esp32-s3-touch-lcd-5b-1024x600.yaml` | Complete LVGL example for the upgraded 5B, 1024×600, GT911 touch (tap = next). Uses ESPHome's built-in `mipi_rgb` model `WAVESHARE-5-1024X600` (ESPHome ≥ 2025.11.0) instead of hand-written pins/timings — **not yet flashed on hardware**. |
+| `examples/waveshare-esp32-s3-touch-lcd-5b-1024x600.yaml` | Complete LVGL example for the upgraded 5B, 1024×600, GT911 touch (tap = next). Uses ESPHome's built-in `mipi_rgb` model `WAVESHARE-5-1024X600` (ESPHome ≥ 2025.11.0) instead of hand-written pins/timings — **flashed on hardware Dec 10, 2026, works**. Clock + weather overlay on. |
 | `examples/generic-ili9341-320x240.yaml` | Complete lambda example, 320×240 SPI TFT, no HA. The pattern to copy for any display. |
 | `examples/generic-800x480-lvgl.yaml` | Template for any other 800×480 LVGL panel — add your `display:` block. |
 | `secrets.yaml.example` | Copy to `secrets.yaml`, never commit the real one. |
@@ -114,19 +114,43 @@ All of it is YAML substitutions in the device file — no C++ to edit:
 | `thumbnail_size` | `preview` | `preview` is small/fast; `full` is larger/slower. |
 | `album_ids` / `person_ids` | (empty) | Comma-separated UUIDs. Find them in Immich URLs / person pages. |
 | `immich_search_style` | `legacy` | `legacy` = flat body (`albumIds`, `type`, …). `filter` = Immich ≥ 3.2 body (`{"filter": {"albumIds": {"any": [...]}, "type": {"eq": "IMAGE"}}}`); flat fields must not be mixed with `filter`. If Immich returns HTTP 400 on search, switch to `filter`. |
-| `image_double_buffer` | `true` | Keep current photo while the next downloads. Set `false` on RAM-tight boards. |
+| `image_double_buffer` | — | Removed: the ring gives every slot its own buffer, so the photo on screen is never disturbed by a download into another slot. The old single-image setup needed `double_buffer: true`; the ring images are fixed at `double_buffer: false`. |
+| `prefetch_count` | `3` | Photos cached ahead of the one on screen (0–3). 3 = instant advance on a board with PSRAM. 0 = old behaviour (one slot, download on demand) — use on RAM-tight boards without PSRAM; see [RAM and the prefetch ring](#ram-and-the-prefetch-ring). Above 3 is clamped to 3 at runtime. |
+| `show_clock_weather` | `false` | `"true"` shows the clock + weather overlay (LVGL package only). The Waveshare 5B example turns it on. |
+| `clock_timezone` | `America/New_York` | IANA timezone for the clock overlay. |
+| `weather_zip` | `10001` | US ZIP code for the Open-Meteo weather lookup (default: New York City). Resolved to coordinates at runtime via Open-Meteo's geocoding API — no key needed. If the ZIP is in a different timezone, set `clock_timezone` to match. |
 
 Runtime (HA / web UI, no reflash): Photo source select, Slideshow interval, Pause, Next, Refresh.
 
 Notes and limits, honestly:
 
 - **Immich person filter:** in `legacy` mode multiple `personIds` are ANDed by Immich (a photo must contain *every* listed person). In `filter` mode they are `any` (OR). If you list several people and get few/no photos in legacy mode, that is why — use one person, or an album.
-- **Portrait photos** are letterboxed, not paired side-by-side and not cropped. Espframe pairs portraits; this project does not (yet) — that would need a second online image and layout logic, and is a good follow-up if you want it.
+- **Portrait photos** are shown side by side as a diptych when the current photo *and* the next cached photo are both portrait (each centred in its half of the screen). Otherwise a single photo is shown centred over a dimmed, zoomed-to-cover copy of itself as a backdrop — no grey bars. A nearly-square "portrait" (wider than half the screen) can overlap its partner slightly in diptych mode; the overlap is at most a few pixels either side.
 - **No video / Live Photos / GIF animation.** Only still-image thumbnails (`type: IMAGE`, JPEG preview). Videos are skipped by the search filter.
 - **Progressive JPEGs:** Immich previews are normally baseline JPEG. If your Immich is set to generate progressive JPEGs, ESPHome needs ~3 bytes/pixel extra RAM while decoding — on an 800×480 frame that is ~1 MB. Prefer baseline previews (Immich → Administration → Settings → Image Settings).
 - **No offline cache:** if Immich is unreachable, the last downloaded photo stays on screen (thanks to `double_buffer`) and the status sensor says so, but there is no SD-card cache of past photos.
 - **HTTPS:** `verify_ssl: false` in the package, because Immich is normally plain HTTP on the LAN. If yours is HTTPS with a valid cert, set it to `true` in your device file by overriding the `http_request:` block.
 - **Backlight / sleep:** not in the core package, because it is per-board (some panels, including the Waveshare 5-inch, have an always-on backlight). Add a `light` / `output` for your board's backlight in the device file if yours is dimmable, and a time-based automation to turn it off overnight.
+
+## RAM and the prefetch ring
+
+Each ring slot holds one decoded photo: width × height × 2 bytes (RGB565). At 1024×600 that is ~1.2 MB per slot, so a full ring of 4 is ~4.9 MB, plus LVGL's own buffers and the 64 KB download buffers. The Waveshare 5B has 8 MB of PSRAM, so the default `prefetch_count: 3` fits with room to spare — but only just, so keep an eye on the free-PSRAM log lines if you raise `batch_size` or run other heavy components. A slot only allocates its image buffer when it first downloads a photo, so an unfilled slot costs nothing.
+
+| Display | Per slot | Full ring (4) | Suggested `prefetch_count` |
+|---|---|---|---|
+| 1024×600 (Waveshare 5B) | ~1.2 MB | ~4.9 MB | 3 (8 MB PSRAM) |
+| 800×480 | ~0.75 MB | ~3.0 MB | 3 (with PSRAM) |
+| 320×240 (ILI9341) | ~0.15 MB | ~0.6 MB | 0 (no PSRAM on that example board) |
+
+Lowering `prefetch_count` shrinks the ring in use (the 4 components still exist in the firmware, they just never download). `0` is the old single-photo behaviour. If the frame reboots or photos stop advancing, check the logs for out-of-memory errors and lower the count.
+
+## Clock and weather
+
+Set `show_clock_weather: "true"` (the Waveshare 5B example does) for a Google Home photo-frame style overlay in the bottom-left corner: the time in large text and the current weather below it, e.g. `14:32` / `42F Cloudy`.
+
+- **Clock:** SNTP — no Home Assistant needed. Timezone from the `clock_timezone` substitution (IANA name, default `America/New_York`). The clock shows nothing until the first SNTP sync, a few seconds after WiFi connects, and refreshes every 30 seconds.
+- **Weather:** [Open-Meteo](https://open-meteo.com/) (`https://api.open-meteo.com/v1/forecast?...&current=temperature_2m,weather_code&temperature_unit=fahrenheit`) — no API key, no account. Location from the `weather_zip` substitution (default `10001`, New York City): the ZIP is resolved to coordinates once per boot via Open-Meteo's geocoding API (`https://geocoding-api.open-meteo.com/v1/search?name=...`), then the forecast is fetched for those coordinates. Refreshed every 30 minutes, and once shortly after boot if no reading has landed yet. WMO weather codes are mapped to short text (`Clear`, `Rain`, `Snow`, `Storm`, …). The weather label stays blank if the request fails.
+- The overlay is LVGL-only and off by default, so other displays are unaffected. The SNTP component and the weather sensor exist in the core package either way, but the weather request never fires unless the overlay is enabled.
 
 ## Validation
 
@@ -136,10 +160,10 @@ Notes and limits, honestly:
 python3 tests/validate.py
 ```
 
-Status at time of writing (2026-12-10, ESPHome 2026.11.2): `python3 tests/validate.py` passes — all YAML checks plus `esphome config` on all flashable examples, including the remote-package versions. Full `esphome compile` also passes for the flashable examples:
-- ILI9341 320×240: 929,559-byte firmware, 26.3% RAM, 50.7% flash (ESP32)
-- Waveshare 5-inch LVGL (800×480): 1,130,347-byte firmware, 32.7% RAM, 61.6% flash (ESP32-S3)
-- Waveshare 5B LVGL (1024×600, `mipi_rgb` model): 1,132,027-byte firmware, 32.8% RAM, 61.7% flash (ESP32-S3)
+Status at time of writing (2026-12-11, ESPHome 2026.11.2): `python3 tests/validate.py` passes — all YAML checks plus `esphome config` on all flashable examples, including the remote-package versions. Full `esphome compile` also passes for the flashable examples:
+- ILI9341 320×240: 939,323-byte firmware, 27.2% RAM, 51.2% flash (ESP32)
+- Waveshare 5-inch LVGL (800×480): 1,230,667-byte firmware, 33.4% RAM, 67.1% flash (ESP32-S3)
+- Waveshare 5B LVGL (1024×600, `mipi_rgb` model): 1,232,087-byte firmware, 33.4% RAM, 67.1% flash (ESP32-S3)
 
 Compile caught and fixed two real bugs that config validation missed (`TemplateSelect` has no `.state`, use `current_option()`; `WiFi.isConnected()` is not available in lambdas, use the `wifi.connected:` condition). The 5B example has since been flashed on real hardware and run against a live Immich server — that first live run caught another real bug config validation cannot see: ESPHome's 1kB default response buffer truncated the search reply, so the queue stayed empty and the screen stayed grey (see Troubleshooting). The Waveshare display pins for the 800×480 example are from the ESPHome PR example for this board family, not yet verified on a 5B.
 
@@ -188,7 +212,7 @@ search HTTP 400`** — switch `immich_search_style` to `filter`
 | Image download/decode | Custom `remote_image` + bundled libjpeg-turbo / libwebp | Stock ESPHome `online_image` |
 | Display driver | Custom `mipi_dsi` component | Stock ESPHome display platforms |
 | Rendering | Custom LVGL photo buffer / slideshow | Stock LVGL widget or display lambda |
-| Photo selection | Smart playlists, portrait pairing, warm tone, schedules | Random batch + album/person/favorites filter (v1) |
+| Photo selection | Smart playlists, portrait pairing, warm tone, schedules | Random batch + album/person/favorites filter, prefetch ring, portrait diptych, clock + weather overlay |
 | Home Assistant | Optional | Optional |
 | Web settings UI | Built-in | ESPHome `web_server:` / HA entities instead |
 

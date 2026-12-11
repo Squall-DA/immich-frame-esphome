@@ -3,10 +3,12 @@
 # This is the "upgraded" 5-inch Waveshare board (SKU 28151, 1024x600,
 # ST7262 panel, GT911 touch, CH422G I/O expander, 16 MB flash, 8 MB PSRAM).
 #
-# STATUS: not yet flashed on hardware. The display block below uses
-# ESPHome's built-in panel model, so the pins/timings come from ESPHome
-# itself — verify on first flash that the picture is stable (see the
-# pclk note under `display:`).
+# STATUS: flashed on hardware Dec 10, 2026 and running against a live
+# Immich server. First live run caught the 1kB response-buffer bug (fixed
+# in the core package — see Troubleshooting in README). Photos show with
+# a dimmed zoomed backdrop instead of grey bars, the next 3 photos are
+# prefetched, portrait pairs show side by side, and the clock + weather
+# overlay is on (see show_clock_weather below).
 #
 # Display model vs manual config
 #   The older example for this board family
@@ -50,6 +52,11 @@ substitutions:
   immich_api_key: !secret immich_api_key
   display_width: "1024"
   display_height: "600"
+  # Clock + weather overlay (bottom-left, Google Home style).
+  # Timezone and ZIP code come from the core package defaults
+  # (America/New_York; New York, NY 10001) — override them there
+  # with clock_timezone / weather_zip if needed.
+  show_clock_weather: "true"
   # Optional filters — leave empty for all photos:
   # album_ids: "11111111-2222-3333-4444-555555555555"
   # person_ids: ""

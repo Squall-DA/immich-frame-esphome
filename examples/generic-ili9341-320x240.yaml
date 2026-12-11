@@ -33,6 +33,10 @@ substitutions:
   display_height: "240"
   # image_type: "RGB565"   # default in the package; change to
   # GRAYSCALE / BINARY for greyscale / 1-bit displays.
+  # No PSRAM on this board, so no prefetch ring: a single slot,
+  # downloaded on demand (the old behaviour). With double_buffer
+  # off that is one 320x240 RGB565 buffer (~150 KB) instead of two.
+  prefetch_count: "0"
 
 packages:
   immich_frame:
@@ -92,6 +96,19 @@ display:
       // Centre the (resized, letterboxed) photo on the display.
       // ImageAlign::CENTER makes the anchor point the centre of the
       // image, so anchoring at the display centre centres the photo.
+      // Photos live in a ring of slots (see the core package) — draw
+      // whichever slot is current. A slot with no decoded photo yet
+      // reports width 0 and is skipped, so the screen stays black
+      // instead of drawing a blank image.
       it.fill(Color::BLACK);
-      it.image(it.get_width() / 2, it.get_height() / 2,
-               id(immich_photo), ImageAlign::CENTER);
+      image::Image *cur = nullptr;
+      switch (id(immich_current_slot)) {
+        case 0: cur = id(immich_photo_0); break;
+        case 1: cur = id(immich_photo_1); break;
+        case 2: cur = id(immich_photo_2); break;
+        default: cur = id(immich_photo_3); break;
+      }
+      if (cur != nullptr && cur->get_width() > 0) {
+        it.image(it.get_width() / 2, it.get_height() / 2,
+                 cur, ImageAlign::CENTER);
+      }

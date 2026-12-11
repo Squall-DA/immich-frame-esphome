@@ -6,8 +6,29 @@
 #   update_interval: never
 #   (no lambda — LVGL owns the display)
 #
-# LVGL image widgets are redrawn automatically when the underlying
-# online_image changes, so no on_download_finished hook is needed here.
+# How the screen is put together (bottom to top):
+#   1. An opaque black base object. LVGL's default screen background
+#      is light grey — that is what showed as grey bars around
+#      letterboxed photos. The base object covers it, so any pixel
+#      not covered by a photo is black, not grey.
+#   2. A backdrop: the current photo again, zoomed to cover the whole
+#      screen (Google Photos style). The zoom is computed at runtime
+#      from the photo's decoded size (see immich_update_layout).
+#   3. A dark translucent overlay (55% black) over the backdrop, so
+#      the bars become a dark, dimmed backdrop instead of grey.
+#   4. The photo itself, centred — or, when the current photo AND the
+#      next cached photo are both portrait, the two side by side as a
+#      diptych, each centred in its half of the screen.
+#   5. Clock + weather labels in the bottom-left corner (Google Home
+#      photo-frame style), when `show_clock_weather: "true"`.
+#
+# Photos live in a ring of 4 online_image slots (see the core package).
+# Each slot has its own LVGL image widget here; only the current slot's
+# widget (and, in diptych mode, the next slot's) is visible. The layout
+# script below is driven by the `immich_layout_dirty` flag the core
+# package sets whenever a photo finishes downloading or the shown
+# photo changes — a 1s poll picks it up, which also keeps this file
+# free of any dependency on the core's script ids at validation time.
 #
 # If your display has a touchscreen and you want tap = next photo,
 # add it to the lvgl block in the *device* file, e.g.:
@@ -19,8 +40,252 @@
 # the id differs per device.
 
 lvgl:
+  # Belt and braces with the black base object below: the display's
+  # bottom layer is black too, so nothing light ever shows through.
+  bottom_layer:
+    bg_color: 0x000000
+    bg_opa: 100%
   widgets:
+    # 1. Opaque black base — covers the light-grey screen background.
+    - obj:
+        id: immich_bg_base
+        width: 100%
+        height: 100%
+        bg_color: 0x000000
+        bg_opa: 100%
+        clickable: false
+    # 2. Backdrops, one per ring slot. Only the current slot's
+    # backdrop is visible; all four share the cover zoom computed
+    # in immich_update_layout (a hidden backdrop's zoom is
+    # irrelevant, and it is recomputed when the slot becomes current).
     - image:
-        id: immich_photo_widget
-        src: immich_photo
+        id: immich_backdrop_0
+        src: immich_photo_0
         align: CENTER
+        hidden: true
+    - image:
+        id: immich_backdrop_1
+        src: immich_photo_1
+        align: CENTER
+        hidden: true
+    - image:
+        id: immich_backdrop_2
+        src: immich_photo_2
+        align: CENTER
+        hidden: true
+    - image:
+        id: immich_backdrop_3
+        src: immich_photo_3
+        align: CENTER
+        hidden: true
+    # 3. Dark translucent overlay between backdrop and photo.
+    - obj:
+        id: immich_dim_overlay
+        width: 100%
+        height: 100%
+        bg_color: 0x000000
+        bg_opa: 55%
+        clickable: false
+    # 4. Photo widgets, one per ring slot. Only the current slot's
+    # widget is visible, plus the next slot's in diptych mode.
+    - image:
+        id: immich_photo_widget_0
+        src: immich_photo_0
+        align: CENTER
+        hidden: true
+    - image:
+        id: immich_photo_widget_1
+        src: immich_photo_1
+        align: CENTER
+        hidden: true
+    - image:
+        id: immich_photo_widget_2
+        src: immich_photo_2
+        align: CENTER
+        hidden: true
+    - image:
+        id: immich_photo_widget_3
+        src: immich_photo_3
+        align: CENTER
+        hidden: true
+    # 5. Clock + weather, bottom-left. The text is filled in by the
+    # overlay interval below; empty text renders nothing, so these
+    # are invisible unless `show_clock_weather: "true"`.
+    - label:
+        id: immich_clock_label
+        text: ""
+        align: BOTTOM_LEFT
+        x: 16
+        y: -52
+        text_color: 0xFFFFFF
+        text_font: montserrat_28
+    - label:
+        id: immich_weather_label
+        text: ""
+        align: BOTTOM_LEFT
+        x: 16
+        y: -16
+        text_color: 0xFFFFFF
+        text_font: montserrat_18
+
+script:
+  # Recompute the screen layout from the decoded photo sizes:
+  # backdrop cover zoom, backdrop/photo visibility, and the portrait
+  # diptych. Runs when the core package sets immich_layout_dirty
+  # (photo downloaded, or shown photo changed).
+  - id: immich_update_layout
+    mode: single
+    then:
+      - lambda: |-
+          // Pick the current and next slot images.
+          esphome::online_image::OnlineImage *cur = nullptr;
+          esphome::online_image::OnlineImage *nxt = nullptr;
+          int cur_slot = id(immich_current_slot);
+          int nxt_slot = (cur_slot + 1) % 4;
+          switch (cur_slot) {
+            case 0: cur = id(immich_photo_0); break;
+            case 1: cur = id(immich_photo_1); break;
+            case 2: cur = id(immich_photo_2); break;
+            default: cur = id(immich_photo_3); break;
+          }
+          switch (nxt_slot) {
+            case 0: nxt = id(immich_photo_0); break;
+            case 1: nxt = id(immich_photo_1); break;
+            case 2: nxt = id(immich_photo_2); break;
+            default: nxt = id(immich_photo_3); break;
+          }
+          int dw = ${display_width};
+          int dh = ${display_height};
+          int cw = cur != nullptr ? cur->get_width() : 0;
+          int ch = cur != nullptr ? cur->get_height() : 0;
+          // Backdrop cover zoom (LVGL zoom units, 256 = 1.0x): the
+          // smallest zoom that covers the whole screen. The image
+          // pivot defaults to its centre, so the zoomed backdrop
+          // stays centred. Guarded against a not-yet-decoded image.
+          if (cw > 0 && ch > 0) {
+            int zx = dw * 256 / cw;
+            int zy = dh * 256 / ch;
+            id(immich_backdrop_zoom) = std::max(zx, zy);
+          }
+          // Diptych: current AND next both portrait, and the next
+          // photo actually downloaded. If the next photo is not ready
+          // yet, show the single photo — never stall the slideshow
+          // waiting for it.
+          int nw = nxt != nullptr ? nxt->get_width() : 0;
+          int nh = nxt != nullptr ? nxt->get_height() : 0;
+          int nxt_state = (id(immich_slot_state) >> (2 * nxt_slot)) & 3;
+          bool dip = (cw > 0 && ch > 0 && nw > 0 && nh > 0 &&
+                      cw < ch && nw < nh && nxt_state == 2);
+          id(immich_diptych) = dip;
+          id(immich_diptych_slot) = dip ? nxt_slot : -1;
+      # Backdrop zoom (same value for all four; only the visible one
+      # matters, the rest are hidden).
+      - lvgl.image.update:
+          id:
+            - immich_backdrop_0
+            - immich_backdrop_1
+            - immich_backdrop_2
+            - immich_backdrop_3
+          zoom: !lambda |-
+            return id(immich_backdrop_zoom);
+      # Backdrop visibility: only the current slot's backdrop shows.
+      - lvgl.image.update:
+          id: immich_backdrop_0
+          hidden: !lambda |-
+            return id(immich_current_slot) != 0;
+      - lvgl.image.update:
+          id: immich_backdrop_1
+          hidden: !lambda |-
+            return id(immich_current_slot) != 1;
+      - lvgl.image.update:
+          id: immich_backdrop_2
+          hidden: !lambda |-
+            return id(immich_current_slot) != 2;
+      - lvgl.image.update:
+          id: immich_backdrop_3
+          hidden: !lambda |-
+            return id(immich_current_slot) != 3;
+      # Photo visibility + diptych position. A widget is visible when
+      # it is the current slot, or the diptych partner. In diptych
+      # mode the current photo moves left by a quarter of the screen
+      # width (centred in the left half) and the partner moves right
+      # by the same amount; otherwise x is 0 (centred).
+      - lvgl.image.update:
+          id: immich_photo_widget_0
+          hidden: !lambda |-
+            return !(id(immich_current_slot) == 0 ||
+                     (id(immich_diptych) && id(immich_diptych_slot) == 0));
+          x: !lambda |-
+            if (!id(immich_diptych)) return 0;
+            if (id(immich_current_slot) == 0) return -${display_width} / 4;
+            if (id(immich_diptych_slot) == 0) return ${display_width} / 4;
+            return 0;
+      - lvgl.image.update:
+          id: immich_photo_widget_1
+          hidden: !lambda |-
+            return !(id(immich_current_slot) == 1 ||
+                     (id(immich_diptych) && id(immich_diptych_slot) == 1));
+          x: !lambda |-
+            if (!id(immich_diptych)) return 0;
+            if (id(immich_current_slot) == 1) return -${display_width} / 4;
+            if (id(immich_diptych_slot) == 1) return ${display_width} / 4;
+            return 0;
+      - lvgl.image.update:
+          id: immich_photo_widget_2
+          hidden: !lambda |-
+            return !(id(immich_current_slot) == 2 ||
+                     (id(immich_diptych) && id(immich_diptych_slot) == 2));
+          x: !lambda |-
+            if (!id(immich_diptych)) return 0;
+            if (id(immich_current_slot) == 2) return -${display_width} / 4;
+            if (id(immich_diptych_slot) == 2) return ${display_width} / 4;
+            return 0;
+      - lvgl.image.update:
+          id: immich_photo_widget_3
+          hidden: !lambda |-
+            return !(id(immich_current_slot) == 3 ||
+                     (id(immich_diptych) && id(immich_diptych_slot) == 3));
+          x: !lambda |-
+            if (!id(immich_diptych)) return 0;
+            if (id(immich_current_slot) == 3) return -${display_width} / 4;
+            if (id(immich_diptych_slot) == 3) return ${display_width} / 4;
+            return 0;
+
+interval:
+  # Apply layout changes flagged by the core package. Cheap (one
+  # bool check per second); the photo itself appears the moment its
+  # download finishes, the backdrop/diptych follow within a second.
+  - interval: 1s
+    then:
+      - if:
+          condition:
+            lambda: 'return id(immich_layout_dirty);'
+          then:
+            - lambda: 'id(immich_layout_dirty) = false;'
+            - script.execute: immich_update_layout
+  # Clock + weather overlay, refreshed every 30s. The label text
+  # lambdas below are the refresh mechanism — LVGL label text set
+  # at creation does not re-evaluate on its own. Also fetches the
+  # weather if no reading has landed yet, so the first one appears
+  # within ~30s of boot instead of after the first 30-minute
+  # interval in the core package.
+  - interval: 30s
+    then:
+      - if:
+          condition:
+            lambda: 'return ${show_clock_weather};'
+          then:
+            - lvgl.label.update:
+                id: immich_clock_label
+                text: !lambda |-
+                  auto t = id(immich_clock_time).now();
+                  return t.is_valid() ? t.strftime("%H:%M") : std::string("");
+            - lvgl.label.update:
+                id: immich_weather_label
+                text: !lambda |-
+                  return id(immich_weather_summary);
+            - if:
+                condition:
+                  lambda: 'return id(immich_weather_summary).empty();'
+                then:
+                  - script.execute: immich_fetch_weather
