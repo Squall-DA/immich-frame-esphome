@@ -77,6 +77,12 @@ json:
 http_request:
   useragent: "ImmichFrame/1.0 (ESPHome)"
   timeout: 15s
+  # The search response for a batch of 10 assets is several KB, but
+  # ESPHome's default max_response_buffer_size is only 1kB — with the
+  # default the response is truncated, json parsing fails with
+  # "IncompleteInput", the queue stays empty and the screen stays
+  # grey. 64kB leaves ample headroom (see Troubleshooting in README).
+  max_response_buffer_size: 64kB
   verify_ssl: false   # Immich is normally plain HTTP on the LAN.
                       # Set true + a valid cert if yours is HTTPS.
 
@@ -206,7 +212,13 @@ select:
     optimistic: true
     initial_option: All
     on_value:
-      - script.execute: immich_fetch_batch
+      # Skip silently if a fetch is already in flight — the script's
+      # mode is `single`, so a second execute would only log a warning.
+      - if:
+          condition:
+            lambda: 'return !id(immich_fetching);'
+          then:
+            - script.execute: immich_fetch_batch
 
 button:
   - platform: template
@@ -220,7 +232,11 @@ button:
     name: "Refresh photos"
     icon: "mdi:refresh"
     on_press:
-      - script.execute: immich_fetch_batch
+      - if:
+          condition:
+            lambda: 'return !id(immich_fetching);'
+          then:
+            - script.execute: immich_fetch_batch
 
 script:
   - id: immich_show_next
@@ -230,7 +246,9 @@ script:
           std::string q = id(immich_queue_csv);
           if (q.empty()) {
             ESP_LOGI("immich_frame", "Queue empty, fetching a new batch");
-            id(immich_fetch_batch).execute();
+            // Skip if a fetch is already in flight (the script's mode
+            // is `single`, so a second execute would only log a warning).
+            if (!id(immich_fetching)) id(immich_fetch_batch).execute();
             return;
           }
           size_t comma = q.find(',');
@@ -322,8 +340,10 @@ script:
                            std::to_string(size) +
                            ",\"withExif\":false,\"withPeople\":false}";
                   }
+                  // withExif is false: the frame only reads asset IDs
+                  // from the response, and EXIF data bloats it.
                   std::string body = "{\"size\":" + std::to_string(size) +
-                                     ",\"type\":\"IMAGE\",\"withExif\":true";
+                                     ",\"type\":\"IMAGE\",\"withExif\":false";
                   if (source == "Favorites") {
                     body += ",\"isFavorite\":true";
                   } else if (source == "Album" && album_json != "[]") {

@@ -141,7 +141,44 @@ Status at time of writing (2026-12-10, ESPHome 2026.11.2): `python3 tests/valida
 - Waveshare 5-inch LVGL (800×480): 1,130,347-byte firmware, 32.7% RAM, 61.6% flash (ESP32-S3)
 - Waveshare 5B LVGL (1024×600, `mipi_rgb` model): 1,132,027-byte firmware, 32.8% RAM, 61.7% flash (ESP32-S3)
 
-Compile caught and fixed two real bugs that config validation missed (`TemplateSelect` has no `.state`, use `current_option()`; `WiFi.isConnected()` is not available in lambdas, use the `wifi.connected:` condition). Neither example has been flashed on real hardware yet, and neither has been tested against a live Immich server — the Waveshare display pins are from the ESPHome PR example for this board family, not yet verified on a 5B.
+Compile caught and fixed two real bugs that config validation missed (`TemplateSelect` has no `.state`, use `current_option()`; `WiFi.isConnected()` is not available in lambdas, use the `wifi.connected:` condition). The 5B example has since been flashed on real hardware and run against a live Immich server — that first live run caught another real bug config validation cannot see: ESPHome's 1kB default response buffer truncated the search reply, so the queue stayed empty and the screen stayed grey (see Troubleshooting). The Waveshare display pins for the 800×480 example are from the ESPHome PR example for this board family, not yet verified on a 5B.
+
+## Troubleshooting
+
+**Grey screen, no photo, log shows `Response body is larger than
+max_response_buffer_size` and `json: Parse error: IncompleteInput`.**
+ESPHome's `http_request` only keeps 1kB of a response by default,
+but the Immich search reply for a batch of 10 assets is several KB,
+so it was truncated mid-JSON and parsing failed — the queue stayed
+empty and nothing ever displayed. Fixed in the core package, which
+sets `max_response_buffer_size: 64kB` and stops asking Immich for
+EXIF data it never uses (`withExif: false`). If it ever comes back
+with a very large library, lower `batch_size` (fewer assets per
+reply) instead of raising the buffer further.
+
+**Log shows `Script 'immich_fetch_batch' is already running!`** — the
+examples used to fire the first fetch twice (once from `on_boot`,
+once from WiFi `on_connect`). Harmless — the second call was dropped
+— but noisy. The examples now fetch only on `on_connect` (first
+connect and every reconnect), and the package's own triggers skip
+silently while a fetch is in flight.
+
+**Log shows `http_request took a long time for an operation (678 ms)`.**
+Harmless — the Immich search POST briefly blocks ESPHome's loop
+while it waits for the server. It is a warning, not an error.
+
+**Picking up a package fix in the dashboard.** The examples pull the
+packages from GitHub as remote packages, and the dashboard caches
+them for `refresh: 1d`. After a fix is pushed, your dashboard keeps
+using the cached copy for up to a day. To get the fix immediately,
+change `refresh: 1d` to `refresh: 0s` in the `packages:` block of
+your device YAML, then Install again. You can set it back to `1d`
+afterwards.
+
+**`Immich search HTTP 403`** — the API key lacks a permission; see
+[Immich API key permissions](#immich-api-key-permissions). **`Immich
+search HTTP 400`** — switch `immich_search_style` to `filter`
+(Immich ≥ 3.2).
 
 ## Compared with espframe
 

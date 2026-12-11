@@ -45,12 +45,6 @@ packages:
 esphome:
   name: ${device_name}
   friendly_name: ${friendly_name}
-  on_boot:
-    - priority: -100
-      then:
-        - delay: 5s
-        - script.execute: immich_fetch_batch
-
 esp32:
   board: esp32dev
   framework:
@@ -62,6 +56,10 @@ logger:
 wifi:
   ssid: !secret wifi_ssid
   password: !secret wifi_password
+  # First fetch happens here — on first connect and every reconnect.
+  # (There is deliberately no on_boot fetch: it fired twice alongside
+  # this one and only logged "Script 'immich_fetch_batch' is already
+  # running!" warnings.)
   on_connect:
     - script.execute: immich_fetch_batch
 
