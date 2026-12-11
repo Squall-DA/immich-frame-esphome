@@ -77,12 +77,6 @@ json:
 http_request:
   useragent: "ImmichFrame/1.0 (ESPHome)"
   timeout: 15s
-  # The search response for a batch of 10 assets is several KB, but
-  # ESPHome's default max_response_buffer_size is only 1kB — with the
-  # default the response is truncated, json parsing fails with
-  # "IncompleteInput", the queue stays empty and the screen stays
-  # grey. 64kB leaves ample headroom (see Troubleshooting in README).
-  max_response_buffer_size: 64kB
   verify_ssl: false   # Immich is normally plain HTTP on the LAN.
                       # Set true + a valid cert if yours is HTTPS.
 
@@ -354,6 +348,16 @@ script:
                   body += "}";
                   return body;
                 capture_response: true
+                # The search response for a batch of 10 assets is
+                # several KB, but ESPHome keeps only 1kB of a response
+                # by default — with the default the reply is truncated
+                # mid-JSON, parsing fails with "IncompleteInput", the
+                # queue stays empty and the screen stays grey. 64kB
+                # leaves ample headroom (see Troubleshooting in README).
+                # NOTE: this is a per-request option, not a top-level
+                # http_request: option — putting it there fails config
+                # validation ("invalid option for [http_request]").
+                max_response_buffer_size: 64kB
                 on_response:
                   then:
                     - lambda: |-
