@@ -56,8 +56,15 @@ substitutions:
   immich_url: "http://192.168.1.100:2283"
   immich_api_key: "REPLACE-ME"
   # --- Photo selection (override in the device file) ---
-  # photo_source is also changeable at runtime via the HA select, but the
-  # album/person UUID lists below are compile-time (YAML) values.
+  # photo_source is the Photo source select's value at boot: All,
+  # Favorites, Album, or Person. It is also changeable at runtime via
+  # the HA select — but the select does NOT survive a reboot, it always
+  # starts back at this value. IMPORTANT: album_ids / person_ids below
+  # are only sent to Immich when photo_source (or the runtime select)
+  # is Album / Person. Setting person_ids alone while the source is
+  # All does nothing — Immich gets no filter and returns random photos
+  # from the whole library.
+  photo_source: "All"
   batch_size: "10"            # random assets fetched per Immich call
   thumbnail_size: "preview"   # preview (small/fast) or full (larger/slower)
   album_ids: ""               # comma-separated album UUIDs, e.g. "uuid1,uuid2"
@@ -471,7 +478,7 @@ select:
       - Album
       - Person
     optimistic: true
-    initial_option: All
+    initial_option: ${photo_source}
     on_value:
       # Skip silently if a fetch is already in flight — the script's
       # mode is `single`, so a second execute would only log a warning.
@@ -752,6 +759,13 @@ script:
                   std::string source = id(immich_photo_source).current_option();
                   std::string album_json = uuid_array("${album_ids}");
                   std::string person_json = uuid_array("${person_ids}");
+                  // Log exactly what Immich is being asked for, so a
+                  // "filter seems ignored" report can be checked
+                  // against the log instead of guessed at.
+                  ESP_LOGI("immich_frame",
+                           "Fetching batch: source=%s album_ids=%s person_ids=%s",
+                           source.c_str(), album_json.c_str(),
+                           person_json.c_str());
                   int size = ${batch_size};
                   if (std::string("${immich_search_style}") == "filter") {
                     std::string filter = "\"type\":{\"eq\":\"IMAGE\"}";

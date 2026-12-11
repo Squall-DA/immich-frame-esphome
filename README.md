@@ -112,7 +112,8 @@ All of it is YAML substitutions in the device file — no C++ to edit:
 | `image_type` | `RGB565` | `GRAYSCALE` / `BINARY` for non-colour displays. `RGB111` cannot be used with LVGL. |
 | `batch_size` | `10` | Random assets per Immich call. Larger = fewer calls, more RAM in the queue (IDs only, so cheap). |
 | `thumbnail_size` | `preview` | `preview` is small/fast; `full` is larger/slower. |
-| `album_ids` / `person_ids` | (empty) | Comma-separated UUIDs. Find them in Immich URLs / person pages. |
+| `album_ids` / `person_ids` | (empty) | Comma-separated UUIDs. Find them in Immich URLs / person pages. Only used when the photo source is Album / Person — see below. |
+| `photo_source` | `All` | The Photo source select's value at boot: `All`, `Favorites`, `Album`, or `Person`. Changeable at runtime in Home Assistant, but the select resets to this value on every reboot. |
 | `immich_search_style` | `legacy` | `legacy` = flat body (`albumIds`, `type`, …). `filter` = Immich ≥ 3.2 body (`{"filter": {"albumIds": {"any": [...]}, "type": {"eq": "IMAGE"}}}`); flat fields must not be mixed with `filter`. If Immich returns HTTP 400 on search, switch to `filter`. |
 | `image_double_buffer` | — | Removed: the ring gives every slot its own buffer, so the photo on screen is never disturbed by a download into another slot. The old single-image setup needed `double_buffer: true`; the ring images are fixed at `double_buffer: false`. |
 | `prefetch_count` | `3` | Photos cached ahead of the one on screen (0–3). 3 = instant advance on a board with PSRAM. 0 = old behaviour (one slot, download on demand) — use on RAM-tight boards without PSRAM; see [RAM and the prefetch ring](#ram-and-the-prefetch-ring). Above 3 is clamped to 3 at runtime. |
@@ -203,6 +204,25 @@ afterwards.
 [Immich API key permissions](#immich-api-key-permissions). **`Immich
 search HTTP 400`** — switch `immich_search_style` to `filter`
 (Immich ≥ 3.2).
+
+**Album / person filter seems ignored — photos look random from the
+whole library.** Setting `album_ids` / `person_ids` only fills the
+list; the filter is only sent to Immich when the Photo source select
+is on Album / Person. The select defaults to All, and it resets to
+its boot value on every reboot, so a person UUID in the YAML with the
+source on All returns unfiltered random photos. Fix it two ways:
+set Photo source to Person (or Album) in Home Assistant and tap
+Refresh for right now, and add `photo_source: "Person"` to the
+substitutions in your device YAML so it sticks across reboots. The
+device log now prints `Fetching batch: source=... album_ids=...
+person_ids=...` on every fetch, so you can see exactly what Immich
+was asked for. Note: up to 3 photos already downloaded into the
+prefetch ring before the switch will still show first; after those,
+every photo comes from the filter. If the log shows
+`source=Person` with your UUID and the photos are *still* random,
+check that the UUID is a person UUID (Immich person page URL) and
+that your Immich version matches `immich_search_style` (`filter`
+for ≥ 3.2).
 
 ## Compared with espframe
 
