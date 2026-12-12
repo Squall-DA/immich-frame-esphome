@@ -13,7 +13,7 @@ A digital photo frame for your self-hosted [Immich](https://immich.app) library,
 3. **Render — your display, your way.**
    - **LVGL (recommended):** a full-screen LVGL photo widget. LVGL widgets redraw automatically when the online image changes. Works on any LVGL-capable display. The screen is black (no grey bars): the current photo is shown over a dimmed, zoomed-to-cover copy of itself as a backdrop, and when the current photo and the next cached photo are both portrait they are shown side by side as a diptych. A clock + weather overlay (Google Home photo-frame style) is available — see [Clock and weather](#clock-and-weather).
    - **Display lambda:** draw the current ring slot (`immich_current_slot` + `immich_photo_0..3`) in your display's lambda. Works on every ESPHome display, including ones LVGL does not support. New photos appear on the next display refresh (5s in the example).
-4. **Control — stock ESPHome entities.** Next photo / Refresh buttons, Pause switch, Slideshow interval number (1–120 min), Photo source select (All / Favorites / Album / Person), plus Current photo / Status / Photos shown / Photos queued sensors. With `api:` these appear in Home Assistant. Without `api:`, add `web_server:` and they work in a browser, or drive Next from a touchscreen tap / physical button. The frame needs Immich, not Home Assistant.
+4. **Control — stock ESPHome entities.** Next photo / Refresh buttons, Pause switch, Slideshow interval number (10 s–1 h, default 5 min), Photo source select (All / Favorites / Album / Person), plus Current photo / Status / Photos shown / Photos queued sensors. With `api:` these appear in Home Assistant. Without `api:`, add `web_server:` and they work in a browser, or drive Next from a touchscreen tap / physical button. The frame needs Immich, not Home Assistant.
 
 ## What you need
 
@@ -122,6 +122,7 @@ All of it is YAML substitutions in the device file — no C++ to edit:
 | `weather_zip` | `10001` | US ZIP code for the Open-Meteo weather lookup (default: New York City). Resolved to coordinates at runtime via Open-Meteo's geocoding API — no key needed. If the ZIP is in a different timezone, set `clock_timezone` to match. |
 | `weather_units` | `english` | `english` for Fahrenheit, `metric` for Celsius. |
 | `show_photo_date` | `true` | `"true"` shows the photo's date (Immich `localDateTime`, e.g. `Dec 11, 2026`) in the lower-right corner (LVGL package only). In a portrait diptych each photo gets its own date. Set `"false"` to hide it. |
+| `slideshow_interval_seconds` | `300` | How long each photo stays up, in seconds — the boot default for the Slideshow interval number entity. Change it at runtime in Home Assistant / the web UI (10 s to 1 h); the runtime value persists across reboots. |
 
 Runtime (HA / web UI, no reflash): Photo source select, Slideshow interval, Pause, Next, Refresh.
 

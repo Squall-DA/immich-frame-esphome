@@ -108,6 +108,11 @@ substitutions:
   # the lower-right corner, LVGL package only. In a portrait
   # diptych each photo gets its own date in its half's corner.
   show_photo_date: "true"
+  # How long each photo stays up, in seconds. This is the boot
+  # default for the Slideshow interval number entity — change it
+  # at runtime in Home Assistant / the web UI (10s to 1h) and the
+  # runtime value persists across reboots.
+  slideshow_interval_seconds: "300"
 
 # Stock components this package relies on. `json:` is needed for the
 # Immich search response and the Open-Meteo weather reply; `http_request:`
@@ -148,7 +153,7 @@ globals:
     type: int
     restore_value: no
     initial_value: '0'
-  - id: immich_minutes_elapsed
+  - id: immich_seconds_elapsed
     type: int
     restore_value: no
     initial_value: '0'
@@ -311,8 +316,8 @@ image:
             id(immich_advance_pending) = false;
             id(immich_show_next).execute();
           } else if (!id(immich_paused).state &&
-                     id(immich_minutes_elapsed) >=
-                         (int) id(immich_interval_minutes).state) {
+                     id(immich_seconds_elapsed) >=
+                         (int) id(immich_interval_seconds).state) {
             // Slideshow was due while this photo was downloading.
             id(immich_show_next).execute();
           }
@@ -352,8 +357,8 @@ image:
             id(immich_advance_pending) = false;
             id(immich_show_next).execute();
           } else if (!id(immich_paused).state &&
-                     id(immich_minutes_elapsed) >=
-                         (int) id(immich_interval_minutes).state) {
+                     id(immich_seconds_elapsed) >=
+                         (int) id(immich_interval_seconds).state) {
             id(immich_show_next).execute();
           }
     on_error:
@@ -389,8 +394,8 @@ image:
             id(immich_advance_pending) = false;
             id(immich_show_next).execute();
           } else if (!id(immich_paused).state &&
-                     id(immich_minutes_elapsed) >=
-                         (int) id(immich_interval_minutes).state) {
+                     id(immich_seconds_elapsed) >=
+                         (int) id(immich_interval_seconds).state) {
             id(immich_show_next).execute();
           }
     on_error:
@@ -426,8 +431,8 @@ image:
             id(immich_advance_pending) = false;
             id(immich_show_next).execute();
           } else if (!id(immich_paused).state &&
-                     id(immich_minutes_elapsed) >=
-                         (int) id(immich_interval_minutes).state) {
+                     id(immich_seconds_elapsed) >=
+                         (int) id(immich_interval_seconds).state) {
             id(immich_show_next).execute();
           }
     on_error:
@@ -506,15 +511,15 @@ switch:
 
 number:
   - platform: template
-    id: immich_interval_minutes
+    id: immich_interval_seconds
     name: "Slideshow interval"
     icon: "mdi:timer-outline"
-    unit_of_measurement: "min"
-    min_value: 1
-    max_value: 120
-    step: 1
+    unit_of_measurement: "s"
+    min_value: 10
+    max_value: 3600
+    step: 5
     optimistic: true
-    initial_value: 5
+    initial_value: ${slideshow_interval_seconds}
     restore_value: true
 
 select:
@@ -656,7 +661,7 @@ script:
               id(immich_slot_state) =
                   (id(immich_slot_state) & ~(3 << (2 * cur))) | (1 << (2 * cur));
               id(immich_current_id) = asset;
-              id(immich_minutes_elapsed) = 0;
+              id(immich_seconds_elapsed) = 0;
               id(immich_photos_shown) += 1;
               id(immich_current_photo).publish_state(asset);
               id(immich_photos_shown_sensor).publish_state(
@@ -728,7 +733,7 @@ script:
                 if (dip && partner >= 0 && partner != s) free_slot(partner);
                 id(immich_current_slot) = s;
                 id(immich_current_id) = nid;
-                id(immich_minutes_elapsed) = 0;
+                id(immich_seconds_elapsed) = 0;
                 // A diptych showed two photos: the new one (+1, as
                 // usual) and the partner, which was displayed but
                 // never counted (+1).
@@ -1241,19 +1246,20 @@ script:
                         ESP_LOGW("immich_frame",
                                  "Open-Meteo request failed");
 
-# Slideshow clock: tick once a minute, advance when the configured
-# interval has elapsed and the slideshow is not paused. If the queue
-# runs out, immich_show_next fetches a fresh batch itself.
+# Slideshow clock: tick every 5 seconds, advance when the
+# configured interval has elapsed and the slideshow is not paused.
+# If the queue runs out, immich_show_next fetches a fresh batch
+# itself.
 interval:
-  - interval: 60s
+  - interval: 5s
     then:
-      - lambda: 'id(immich_minutes_elapsed) += 1;'
+      - lambda: 'id(immich_seconds_elapsed) += 5;'
       - if:
           condition:
             lambda: |-
               return !id(immich_paused).state &&
-                     id(immich_minutes_elapsed) >=
-                         (int) id(immich_interval_minutes).state;
+                     id(immich_seconds_elapsed) >=
+                         (int) id(immich_interval_seconds).state;
           then:
             - script.execute: immich_show_next
   # Weather refresh for the overlay (the fetch script itself checks
