@@ -58,14 +58,14 @@ esphome:
 
 # Weather condition icons (Weather Icons by Erik Flowers, SIL OFL
 # 1.1). ESPHome downloads the font at compile time and subsets it
-# to just these glyphs, so the dashboard host needs internet access
+# to just these glyphs (incl. windy, \uf021), so the dashboard host needs internet access
 # when building (the download is cached afterwards). The core
 # package maps Open-Meteo WMO codes to these glyphs.
 font:
   - file: "https://cdnjs.cloudflare.com/ajax/libs/weather-icons/2.0.10/font/weathericons-regular-webfont.ttf"
     id: immich_weather_icon_font
     size: 30
-    glyphs: ["\uf00d", "\uf02e", "\uf00c", "\uf081", "\uf002", "\uf086", "\uf013", "\uf014", "\uf01c", "\uf0b5", "\uf019", "\uf01b", "\uf01a", "\uf01e", "\uf015"]
+    glyphs: ["\uf00d", "\uf02e", "\uf00c", "\uf081", "\uf002", "\uf086", "\uf013", "\uf014", "\uf01c", "\uf0b5", "\uf019", "\uf01b", "\uf01a", "\uf01e", "\uf015", "\uf021"]
 
 lvgl:
   # Belt and braces with the black base object below: the display's
@@ -204,6 +204,48 @@ lvgl:
         y: -16
         text_color: 0xFFFFFF
         text_font: montserrat_22
+    # 5. Photo date, lower-right, same white + shadow style as the
+    # clock. Text/position are set by the layout script: single
+    # photo -> screen corner; diptych -> current photo's date in
+    # the left half's corner, partner's date in the right half's.
+    # Empty text (show_photo_date "false", or date unknown) renders
+    # nothing.
+    - label:
+        id: immich_date_shadow
+        text: ""
+        align: BOTTOM_RIGHT
+        x: -14
+        y: -14
+        text_color: 0x000000
+        text_opa: 70%
+        text_font: montserrat_18
+    - label:
+        id: immich_date_partner_shadow
+        text: ""
+        align: BOTTOM_RIGHT
+        x: -14
+        y: -14
+        text_color: 0x000000
+        text_opa: 70%
+        text_font: montserrat_18
+        hidden: true
+    - label:
+        id: immich_date_label
+        text: ""
+        align: BOTTOM_RIGHT
+        x: -16
+        y: -16
+        text_color: 0xFFFFFF
+        text_font: montserrat_18
+    - label:
+        id: immich_date_partner_label
+        text: ""
+        align: BOTTOM_RIGHT
+        x: -16
+        y: -16
+        text_color: 0xFFFFFF
+        text_font: montserrat_18
+        hidden: true
 
 script:
   # Recompute the screen layout from the decoded photo sizes:
@@ -327,6 +369,67 @@ script:
             if (id(immich_current_slot) == 3) return -${display_width} / 4;
             if (id(immich_diptych_slot) == 3) return ${display_width} / 4;
             return 0;
+      # Photo date labels (lower-right, like the clock's style).
+      # Current photo: screen corner, or left half's corner in a
+      # diptych. Partner: right half's corner, diptych only.
+      - lvgl.label.update:
+          id: immich_date_label
+          text: !lambda |-
+            if (!${show_photo_date}) return std::string("");
+            int cur = id(immich_current_slot);
+            if (((id(immich_slot_state) >> (2 * cur)) & 3) != 2)
+              return std::string("");
+            switch (cur) {
+              case 0: return id(immich_slot0_date);
+              case 1: return id(immich_slot1_date);
+              case 2: return id(immich_slot2_date);
+              default: return id(immich_slot3_date);
+            }
+          x: !lambda |-
+            return id(immich_diptych)
+                ? -(${display_width} / 2 + 16) : -16;
+      - lvgl.label.update:
+          id: immich_date_shadow
+          text: !lambda |-
+            if (!${show_photo_date}) return std::string("");
+            int cur = id(immich_current_slot);
+            if (((id(immich_slot_state) >> (2 * cur)) & 3) != 2)
+              return std::string("");
+            switch (cur) {
+              case 0: return id(immich_slot0_date);
+              case 1: return id(immich_slot1_date);
+              case 2: return id(immich_slot2_date);
+              default: return id(immich_slot3_date);
+            }
+          x: !lambda |-
+            return id(immich_diptych)
+                ? -(${display_width} / 2 + 14) : -14;
+      - lvgl.label.update:
+          id: immich_date_partner_label
+          hidden: !lambda |-
+            return !id(immich_diptych);
+          text: !lambda |-
+            if (!${show_photo_date} || !id(immich_diptych))
+              return std::string("");
+            switch (id(immich_diptych_slot)) {
+              case 0: return id(immich_slot0_date);
+              case 1: return id(immich_slot1_date);
+              case 2: return id(immich_slot2_date);
+              default: return id(immich_slot3_date);
+            }
+      - lvgl.label.update:
+          id: immich_date_partner_shadow
+          hidden: !lambda |-
+            return !id(immich_diptych);
+          text: !lambda |-
+            if (!${show_photo_date} || !id(immich_diptych))
+              return std::string("");
+            switch (id(immich_diptych_slot)) {
+              case 0: return id(immich_slot0_date);
+              case 1: return id(immich_slot1_date);
+              case 2: return id(immich_slot2_date);
+              default: return id(immich_slot3_date);
+            }
 
 interval:
   # Apply layout changes flagged by the core package. Cheap (one

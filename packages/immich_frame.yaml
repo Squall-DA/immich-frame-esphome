@@ -104,6 +104,10 @@ substitutions:
   weather_zip: "10001"
   # "english" for Fahrenheit, "metric" for Celsius.
   weather_units: "english"
+  # "true" shows the photo's date (from Immich localDateTime) in
+  # the lower-right corner, LVGL package only. In a portrait
+  # diptych each photo gets its own date in its half's corner.
+  show_photo_date: "true"
 
 # Stock components this package relies on. `json:` is needed for the
 # Immich search response and the Open-Meteo weather reply; `http_request:`
@@ -174,6 +178,24 @@ globals:
     restore_value: no
     initial_value: '""'
   - id: immich_slot3_id
+    type: std::string
+    restore_value: no
+    initial_value: '""'
+  # Formatted photo date held by each slot, like "Dec 11, 2026"
+  # ("" = unknown). Filled when the slot is assigned an asset.
+  - id: immich_slot0_date
+    type: std::string
+    restore_value: no
+    initial_value: '""'
+  - id: immich_slot1_date
+    type: std::string
+    restore_value: no
+    initial_value: '""'
+  - id: immich_slot2_date
+    type: std::string
+    restore_value: no
+    initial_value: '""'
+  - id: immich_slot3_date
     type: std::string
     restore_value: no
     initial_value: '""'
@@ -563,6 +585,7 @@ script:
           // share one lambda between two branches.
           if (${prefetch_count} == 0) {
             std::string asset;
+            std::string asset_date;
             {
               std::string q = id(immich_queue_csv);
               while (!q.empty()) {
@@ -572,15 +595,34 @@ script:
                 q = (comma == std::string::npos)
                     ? std::string("") : q.substr(comma + 1);
                 if (cand.empty()) continue;
-                if (cand == id(immich_slot0_id) ||
-                    cand == id(immich_slot1_id) ||
-                    cand == id(immich_slot2_id) ||
-                    cand == id(immich_slot3_id)) continue;
-                asset = cand;
+                // Queue entries are "asset-id|YYYY-MM-DD".
+                size_t pipe = cand.find('|');
+                std::string cand_id = (pipe == std::string::npos)
+                    ? cand : cand.substr(0, pipe);
+                if (cand_id == id(immich_slot0_id) ||
+                    cand_id == id(immich_slot1_id) ||
+                    cand_id == id(immich_slot2_id) ||
+                    cand_id == id(immich_slot3_id)) continue;
+                asset = cand_id;
+                asset_date = (pipe == std::string::npos)
+                    ? std::string("") : cand.substr(pipe + 1);
                 break;
               }
               id(immich_queue_csv) = q;
             }
+            auto format_date = [](const std::string &raw) -> std::string {
+              // raw is YYYY-MM-DD (from Immich localDateTime).
+              if (raw.size() != 10) return "";
+              static const char *months[] = {
+                  "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                  "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+              int month = (raw[5] - '0') * 10 + (raw[6] - '0');
+              int day = (raw[8] - '0') * 10 + (raw[9] - '0');
+              if (month < 1 || month > 12 || day < 1 || day > 31)
+                return "";
+              return std::string(months[month - 1]) + " " +
+                     std::to_string(day) + ", " + raw.substr(0, 4);
+            };
             if (!asset.empty()) {
               std::string url = std::string("${immich_url}") +
                   "/api/assets/" + asset +
@@ -588,21 +630,25 @@ script:
               switch (cur) {
                 case 0:
                   id(immich_slot0_id) = asset;
+                  id(immich_slot0_date) = format_date(asset_date);
                   id(immich_photo_0).set_url(url);
                   id(immich_photo_0).update_if(true);
                   break;
                 case 1:
                   id(immich_slot1_id) = asset;
+                  id(immich_slot1_date) = format_date(asset_date);
                   id(immich_photo_1).set_url(url);
                   id(immich_photo_1).update_if(true);
                   break;
                 case 2:
                   id(immich_slot2_id) = asset;
+                  id(immich_slot2_date) = format_date(asset_date);
                   id(immich_photo_2).set_url(url);
                   id(immich_photo_2).update_if(true);
                   break;
                 default:
                   id(immich_slot3_id) = asset;
+                  id(immich_slot3_date) = format_date(asset_date);
                   id(immich_photo_3).set_url(url);
                   id(immich_photo_3).update_if(true);
                   break;
@@ -660,10 +706,22 @@ script:
                 auto free_slot = [&](int slot) {
                   id(immich_slot_state) &= ~(3 << (2 * slot));
                   switch (slot) {
-                    case 0: id(immich_slot0_id) = ""; break;
-                    case 1: id(immich_slot1_id) = ""; break;
-                    case 2: id(immich_slot2_id) = ""; break;
-                    default: id(immich_slot3_id) = ""; break;
+                    case 0:
+                      id(immich_slot0_id) = "";
+                      id(immich_slot0_date) = "";
+                      break;
+                    case 1:
+                      id(immich_slot1_id) = "";
+                      id(immich_slot1_date) = "";
+                      break;
+                    case 2:
+                      id(immich_slot2_id) = "";
+                      id(immich_slot2_date) = "";
+                      break;
+                    default:
+                      id(immich_slot3_id) = "";
+                      id(immich_slot3_date) = "";
+                      break;
                   }
                 };
                 free_slot(cur);
@@ -719,6 +777,7 @@ script:
             int st = (id(immich_slot_state) >> (2 * s)) & 3;
             if (st == 1 || st == 2) continue;  // downloading / ready
             std::string asset;
+            std::string asset_date;
             {
               std::string q = id(immich_queue_csv);
               while (!q.empty()) {
@@ -728,15 +787,34 @@ script:
                 q = (comma == std::string::npos)
                     ? std::string("") : q.substr(comma + 1);
                 if (cand.empty()) continue;
-                if (cand == id(immich_slot0_id) ||
-                    cand == id(immich_slot1_id) ||
-                    cand == id(immich_slot2_id) ||
-                    cand == id(immich_slot3_id)) continue;
-                asset = cand;
+                // Queue entries are "asset-id|YYYY-MM-DD".
+                size_t pipe = cand.find('|');
+                std::string cand_id = (pipe == std::string::npos)
+                    ? cand : cand.substr(0, pipe);
+                if (cand_id == id(immich_slot0_id) ||
+                    cand_id == id(immich_slot1_id) ||
+                    cand_id == id(immich_slot2_id) ||
+                    cand_id == id(immich_slot3_id)) continue;
+                asset = cand_id;
+                asset_date = (pipe == std::string::npos)
+                    ? std::string("") : cand.substr(pipe + 1);
                 break;
               }
               id(immich_queue_csv) = q;
             }
+            auto format_date = [](const std::string &raw) -> std::string {
+              // raw is YYYY-MM-DD (from Immich localDateTime).
+              if (raw.size() != 10) return "";
+              static const char *months[] = {
+                  "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                  "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+              int month = (raw[5] - '0') * 10 + (raw[6] - '0');
+              int day = (raw[8] - '0') * 10 + (raw[9] - '0');
+              if (month < 1 || month > 12 || day < 1 || day > 31)
+                return "";
+              return std::string(months[month - 1]) + " " +
+                     std::to_string(day) + ", " + raw.substr(0, 4);
+            };
             if (asset.empty()) {
               if (!id(immich_fetching)) {
                 ESP_LOGI("immich_frame",
@@ -751,21 +829,25 @@ script:
             switch (s) {
               case 0:
                 id(immich_slot0_id) = asset;
+                id(immich_slot0_date) = format_date(asset_date);
                 id(immich_photo_0).set_url(url);
                 id(immich_photo_0).update_if(true);
                 break;
               case 1:
                 id(immich_slot1_id) = asset;
+                id(immich_slot1_date) = format_date(asset_date);
                 id(immich_photo_1).set_url(url);
                 id(immich_photo_1).update_if(true);
                 break;
               case 2:
                 id(immich_slot2_id) = asset;
+                id(immich_slot2_date) = format_date(asset_date);
                 id(immich_photo_2).set_url(url);
                 id(immich_photo_2).update_if(true);
                 break;
               default:
                 id(immich_slot3_id) = asset;
+                id(immich_slot3_date) = format_date(asset_date);
                 id(immich_photo_3).set_url(url);
                 id(immich_photo_3).update_if(true);
                 break;
@@ -904,8 +986,23 @@ script:
                                 asset_id == id(immich_slot1_id) ||
                                 asset_id == id(immich_slot2_id) ||
                                 asset_id == id(immich_slot3_id)) continue;
+                            // Photo date for the overlay: Immich's
+                            // localDateTime (photographer's local
+                            // time), falling back to fileCreatedAt.
+                            // Queue entries are "asset-id|YYYY-MM-DD".
+                            std::string taken;
+                            if (asset["localDateTime"].is<const char*>())
+                              taken = asset["localDateTime"]
+                                          .as<std::string>();
+                            else if (asset["fileCreatedAt"]
+                                         .is<const char*>())
+                              taken = asset["fileCreatedAt"]
+                                          .as<std::string>();
+                            if (taken.size() > 10)
+                              taken = taken.substr(0, 10);
+                            if (taken.size() != 10) taken = "";
                             if (!queue.empty()) queue += ",";
-                            queue += asset_id;
+                            queue += asset_id + "|" + taken;
                             added++;
                           }
                         }
@@ -1025,14 +1122,14 @@ script:
             - lambda: 'id(immich_weather_fetching) = true;'
             - http_request.get:
                 url: !lambda |-
-                  char url[224];
-                  const char *unit =
-                      (std::string("${weather_units}") == "metric")
-                          ? "celsius" : "fahrenheit";
+                  char url[256];
+                  bool metric =
+                      std::string("${weather_units}") == "metric";
                   snprintf(url, sizeof(url),
-                           "https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f&current=temperature_2m,weather_code,is_day&temperature_unit=%s",
+                           "https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f&current=temperature_2m,weather_code,is_day,wind_speed_10m,wind_gusts_10m&temperature_unit=%s&wind_speed_unit=%s",
                            id(immich_weather_lat), id(immich_weather_lon),
-                           unit);
+                           metric ? "celsius" : "fahrenheit",
+                           metric ? "kmh" : "mph");
                   return std::string(url);
                 capture_response: true
                 max_response_buffer_size: 4kB
@@ -1105,12 +1202,26 @@ script:
                           cond = "Storm";
                           icon = "\xEF\x80\x9E";
                         }
-                        const char *suffix =
-                            (std::string("${weather_units}") == "metric")
-                                ? "C" : "F";
+                        // Windy: sustained >= 25 mph (40 km/h) or
+                        // gusts >= 40 mph (65 km/h). The windy icon
+                        // replaces clear/partly/cloudy icons;
+                        // precipitation and storm icons win.
+                        bool metric =
+                            std::string("${weather_units}") == "metric";
+                        float wind =
+                            doc["current"]["wind_speed_10m"].as<float>();
+                        float gusts =
+                            doc["current"]["wind_gusts_10m"].as<float>();
+                        bool windy = metric
+                            ? (wind >= 40 || gusts >= 65)
+                            : (wind >= 25 || gusts >= 40);
+                        if (windy && code <= 3) icon = "\xEF\x80\xA1";
+                        std::string cond_str = cond;
+                        if (windy) cond_str += ", windy";
+                        const char *suffix = metric ? "C" : "F";
                         std::string temp_str =
                             std::to_string((int) temp) + suffix;
-                        std::string summary = temp_str + " " + cond;
+                        std::string summary = temp_str + " " + cond_str;
                         id(immich_weather_failures) = 0;
                         id(immich_weather_temp) = temp_str;
                         id(immich_weather_icon) = icon;
