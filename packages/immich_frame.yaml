@@ -102,6 +102,8 @@ substitutions:
   # Default is New York City. If the ZIP is in a different timezone,
   # also set clock_timezone above to match.
   weather_zip: "10001"
+  # "english" for Fahrenheit, "metric" for Celsius.
+  weather_units: "english"
 
 # Stock components this package relies on. `json:` is needed for the
 # Immich search response and the Open-Meteo weather reply; `http_request:`
@@ -211,7 +213,20 @@ globals:
     initial_value: '-1'
   # --- Weather overlay ---
   # Short summary like "42F Cloudy" ("" = none yet / disabled).
+  # Published to the HA text sensor; the LVGL overlay shows the
+  # temperature and icon globals below instead of the summary.
   - id: immich_weather_summary
+    type: std::string
+    restore_value: no
+    initial_value: '""'
+  # Temperature alone, like "42F" / "6C" ("" = none yet).
+  - id: immich_weather_temp
+    type: std::string
+    restore_value: no
+    initial_value: '""'
+  # Weather Icons glyph for the current condition (UTF-8, private
+  # use area), "" = none yet. The LVGL package supplies the font.
+  - id: immich_weather_icon
     type: std::string
     restore_value: no
     initial_value: '""'
@@ -1010,10 +1025,14 @@ script:
             - lambda: 'id(immich_weather_fetching) = true;'
             - http_request.get:
                 url: !lambda |-
-                  char url[192];
+                  char url[224];
+                  const char *unit =
+                      (std::string("${weather_units}") == "metric")
+                          ? "celsius" : "fahrenheit";
                   snprintf(url, sizeof(url),
-                           "https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f&current=temperature_2m,weather_code&temperature_unit=fahrenheit",
-                           id(immich_weather_lat), id(immich_weather_lon));
+                           "https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f&current=temperature_2m,weather_code,is_day&temperature_unit=%s",
+                           id(immich_weather_lat), id(immich_weather_lon),
+                           unit);
                   return std::string(url);
                 capture_response: true
                 max_response_buffer_size: 4kB
@@ -1035,26 +1054,66 @@ script:
                                    "Open-Meteo: bad JSON");
                           return;
                         }
-                        float temp_f =
+                        float temp =
                             doc["current"]["temperature_2m"].as<float>();
                         int code =
                             doc["current"]["weather_code"].as<int>();
-                        // WMO weather codes -> short text.
+                        bool is_day =
+                            doc["current"]["is_day"].as<int>() != 0;
+                        // WMO weather codes -> short text + Weather
+                        // Icons glyph (private use area, UTF-8).
+                        // Clear/partly icons have day/night variants.
                         const char *cond = "Cloudy";
-                        if (code == 0) cond = "Clear";
-                        else if (code == 1) cond = "Mostly clear";
-                        else if (code == 2) cond = "Partly cloudy";
-                        else if (code == 3) cond = "Cloudy";
-                        else if (code == 45 || code == 48) cond = "Fog";
-                        else if (code >= 51 && code <= 57) cond = "Drizzle";
-                        else if (code >= 61 && code <= 67) cond = "Rain";
-                        else if (code >= 71 && code <= 77) cond = "Snow";
-                        else if (code >= 80 && code <= 82) cond = "Rain showers";
-                        else if (code == 85 || code == 86) cond = "Snow showers";
-                        else if (code >= 95) cond = "Storm";
-                        std::string summary =
-                            std::to_string((int) temp_f) + "F " + cond;
+                        const char *icon = "\xEF\x80\x93";
+                        if (code == 0) {
+                          cond = "Clear";
+                          icon = is_day ? "\xEF\x80\x8D"
+                                        : "\xEF\x80\xAE";
+                        } else if (code == 1) {
+                          cond = "Mostly clear";
+                          icon = is_day ? "\xEF\x80\x8C"
+                                        : "\xEF\x82\x81";
+                        } else if (code == 2) {
+                          cond = "Partly cloudy";
+                          icon = is_day ? "\xEF\x80\x82"
+                                        : "\xEF\x82\x86";
+                        } else if (code == 3) {
+                          cond = "Cloudy"; icon = "\xEF\x80\x93";
+                        } else if (code == 45 || code == 48) {
+                          cond = "Fog"; icon = "\xEF\x80\x94";
+                        } else if (code >= 51 && code <= 55) {
+                          cond = "Drizzle"; icon = "\xEF\x80\x9C";
+                        } else if (code == 56 || code == 57) {
+                          cond = "Freezing drizzle";
+                          icon = "\xEF\x82\xB5";
+                        } else if (code >= 61 && code <= 65) {
+                          cond = "Rain"; icon = "\xEF\x80\x99";
+                        } else if (code == 66 || code == 67) {
+                          cond = "Freezing rain";
+                          icon = "\xEF\x82\xB5";
+                        } else if (code >= 71 && code <= 77) {
+                          cond = "Snow"; icon = "\xEF\x80\x9B";
+                        } else if (code >= 80 && code <= 82) {
+                          cond = "Rain showers";
+                          icon = "\xEF\x80\x9A";
+                        } else if (code == 85 || code == 86) {
+                          cond = "Snow showers";
+                          icon = "\xEF\x80\x9B";
+                        } else if (code == 96 || code == 99) {
+                          cond = "Storm"; icon = "\xEF\x80\x95";
+                        } else if (code >= 95) {
+                          cond = "Storm";
+                          icon = "\xEF\x80\x9E";
+                        }
+                        const char *suffix =
+                            (std::string("${weather_units}") == "metric")
+                                ? "C" : "F";
+                        std::string temp_str =
+                            std::to_string((int) temp) + suffix;
+                        std::string summary = temp_str + " " + cond;
                         id(immich_weather_failures) = 0;
+                        id(immich_weather_temp) = temp_str;
+                        id(immich_weather_icon) = icon;
                         id(immich_weather_summary) = summary;
                         id(immich_weather_text).publish_state(summary);
                         ESP_LOGI("immich_frame", "Weather: %s",
@@ -1064,6 +1123,8 @@ script:
                     - lambda: |-
                         id(immich_weather_fetching) = false;
                         id(immich_weather_failures) += 1;
+                        id(immich_weather_temp) = "";
+                        id(immich_weather_icon) = "";
                         id(immich_weather_summary) = "";
                         id(immich_weather_text).publish_state("");
                         ESP_LOGW("immich_frame",

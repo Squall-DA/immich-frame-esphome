@@ -52,10 +52,12 @@ substitutions:
   immich_api_key: !secret immich_api_key
   display_width: "1024"
   display_height: "600"
-  # Clock + weather overlay (bottom-left, Google Home style).
-  # Timezone and ZIP code come from the core package defaults
-  # (America/New_York; New York, NY 10001) — override them there
-  # with clock_timezone / weather_zip if needed.
+  # Clock + weather overlay (bottom-left, Google Home style):
+  # time, condition icon, temperature. Timezone, ZIP code and
+  # units come from the core package defaults (America/New_York;
+  # New York, NY 10001; english/Fahrenheit) — override them with
+  # clock_timezone / weather_zip / weather_units ("metric" for
+  # Celsius) if needed.
   show_clock_weather: "true"
   # Optional filters — leave empty for all photos:
   # album_ids: "11111111-2222-3333-4444-555555555555"

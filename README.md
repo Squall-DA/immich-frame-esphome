@@ -120,6 +120,7 @@ All of it is YAML substitutions in the device file — no C++ to edit:
 | `show_clock_weather` | `true` | `"true"` shows the clock + weather overlay (LVGL package only). Set `"false"` to hide it (or if the frame has no internet for NTP / Open-Meteo). |
 | `clock_timezone` | `America/New_York` | IANA timezone for the clock overlay. |
 | `weather_zip` | `10001` | US ZIP code for the Open-Meteo weather lookup (default: New York City). Resolved to coordinates at runtime via Open-Meteo's geocoding API — no key needed. If the ZIP is in a different timezone, set `clock_timezone` to match. |
+| `weather_units` | `english` | `english` for Fahrenheit, `metric` for Celsius. |
 
 Runtime (HA / web UI, no reflash): Photo source select, Slideshow interval, Pause, Next, Refresh.
 
@@ -147,11 +148,12 @@ Lowering `prefetch_count` shrinks the ring in use (the 4 components still exist 
 
 ## Clock and weather
 
-The overlay is on by default (`show_clock_weather: "true"`, LVGL package only): a Google Home photo-frame style overlay in the bottom-left corner with the time in large text (12-hour with AM/PM) and the current weather below it, e.g. `2:32 PM` / `42F Cloudy`. The white text has a black drop shadow so it stays readable against bright photos. Set `show_clock_weather: "false"` in your device YAML to hide it.
+The overlay is on by default (`show_clock_weather: "true"`, LVGL package only): a Google Home photo-frame style overlay in the bottom-left corner with the time in large text (12-hour with AM/PM) and the current weather below it as a condition icon plus temperature, e.g. `2:32 PM` / sun icon + `42F`. The white text and icon have a black drop shadow so they stay readable against bright photos. Set `show_clock_weather: "false"` in your device YAML to hide it.
 
 - **Clock:** SNTP — no Home Assistant needed. Timezone from the `clock_timezone` substitution (IANA name, default `America/New_York`). The clock shows nothing until the first SNTP sync, a few seconds after WiFi connects, and refreshes every 30 seconds.
-- **Weather:** [Open-Meteo](https://open-meteo.com/) (`https://api.open-meteo.com/v1/forecast?...&current=temperature_2m,weather_code&temperature_unit=fahrenheit`) — no API key, no account. Location from the `weather_zip` substitution (default `10001`, New York City): the ZIP is resolved to coordinates once per boot via Open-Meteo's geocoding API (`https://geocoding-api.open-meteo.com/v1/search?name=...`), then the forecast is fetched for those coordinates. Refreshed every 30 minutes, and once shortly after boot if no reading has landed yet. WMO weather codes are mapped to short text (`Clear`, `Rain`, `Snow`, `Storm`, …). The weather label stays blank if the request fails.
-- The overlay is LVGL-only and off by default, so other displays are unaffected. The SNTP component and the weather sensor exist in the core package either way, but the weather request never fires unless the overlay is enabled.
+- **Weather:** [Open-Meteo](https://open-meteo.com/) (`https://api.open-meteo.com/v1/forecast?...&current=temperature_2m,weather_code,is_day&temperature_unit=...`) — no API key, no account. Location from the `weather_zip` substitution (default `10001`, New York City): the ZIP is resolved to coordinates once per boot via Open-Meteo's geocoding API (`https://geocoding-api.open-meteo.com/v1/search?name=...`), then the forecast is fetched for those coordinates. Units from `weather_units`: `english` (Fahrenheit, default) or `metric` (Celsius). Refreshed every 30 minutes, and once shortly after boot if no reading has landed yet. WMO weather codes are mapped to a [Weather Icons](https://erikflowers.github.io/weather-icons/) glyph (sun/moon, cloud, fog, drizzle, rain, snow, storm, … — clear and partly-cloudy icons switch between day and night variants via Open-Meteo's `is_day`) plus short text (`Clear`, `Rain`, `Snow`, `Storm`, …) for the Home Assistant weather sensor. The weather row stays blank if the request fails.
+- **Icon font:** ESPHome downloads the Weather Icons font (SIL OFL 1.1) at compile time and subsets it to the 15 glyphs used, so the machine building the firmware needs internet access (the download is cached afterwards). No file to upload.
+- The overlay is LVGL-only. The SNTP component and the weather sensor exist in the core package either way, but the weather request never fires unless the overlay is enabled.
 
 ## Validation
 
@@ -177,9 +179,12 @@ as it scans out. Raising `pclk_frequency` in your `display:`
 block is tempting, but this board has a low ceiling, measured on
 a real 5B (2026-12-11): `52MHz` (~60 Hz) caused a **boot loop**
 (probably PSRAM bandwidth starvation — 60 Hz scanout alone needs
-~74 MB/s) and `32MHz` (~37 Hz) flickered with artifacts. The
-16 MHz default is the known-stable setting; anything above it is
-an experiment with a USB cable handy. The LVGL package also dims
+~74 MB/s) and `32MHz` (~37 Hz) flickered with artifacts. Raising
+PSRAM to 120 MHz (experimental in ESPHome/ESP-IDF, even with
+`CONFIG_SPIRAM_TIMING_TUNING_POINT_VIA_TEMPERATURE_SENSOR`) was
+also unstable on the same board. The 16 MHz pixel clock / 80 MHz
+PSRAM defaults are the known-stable settings; anything above them
+is an experiment with a USB cable handy. The LVGL package also dims
 the backdrop with image opacity rather than a separate
 full-screen overlay layer, removing one full-screen blend pass
 from every transition.
