@@ -170,6 +170,15 @@ Compile caught and fixed two real bugs that config validation missed (`TemplateS
 
 ## Troubleshooting
 
+**White box / light border around the edge of the screen.** LVGL's
+default theme gives plain objects its "card" style — a 2px grey
+border drawn after children — and the frame's full-screen black
+base and dim overlay are plain objects, so the border showed as a
+white box framing the picture. Fixed in the LVGL package: the
+full-screen objects (and the bottom layer) now set
+`border_width: 0`, `radius: 0`, and `pad_all: 0`. Update with
+`refresh: 0s` + Install; no YAML change needed.
+
 **No clock or weather in the bottom-left corner.** The overlay is
 gated by the `show_clock_weather` substitution. It defaults to
 `"true"` now, but it used to default to `"false"` with only the

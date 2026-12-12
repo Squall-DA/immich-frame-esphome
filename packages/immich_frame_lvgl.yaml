@@ -59,9 +59,16 @@ esphome:
 lvgl:
   # Belt and braces with the black base object below: the display's
   # bottom layer is black too, so nothing light ever shows through.
+  # border_width/radius/pad_all are zeroed on every full-screen
+  # object: LVGL's default theme gives plain objects its "card"
+  # style — a 2px grey border drawn after children — which showed
+  # as a white box around the edge of the screen.
   bottom_layer:
     bg_color: 0x000000
     bg_opa: 100%
+    border_width: 0
+    radius: 0
+    pad_all: 0
   widgets:
     # 1. Opaque black base — covers the light-grey screen background.
     - obj:
@@ -70,6 +77,9 @@ lvgl:
         height: 100%
         bg_color: 0x000000
         bg_opa: 100%
+        border_width: 0
+        radius: 0
+        pad_all: 0
         clickable: false
     # 2. Backdrops, one per ring slot. Only the current slot's
     # backdrop is visible; all four share the cover zoom computed
@@ -102,6 +112,9 @@ lvgl:
         height: 100%
         bg_color: 0x000000
         bg_opa: 55%
+        border_width: 0
+        radius: 0
+        pad_all: 0
         clickable: false
     # 4. Photo widgets, one per ring slot. Only the current slot's
     # widget is visible, plus the next slot's in diptych mode.
