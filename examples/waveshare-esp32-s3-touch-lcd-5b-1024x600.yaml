@@ -136,12 +136,13 @@ display:
     color_order: RGB
     # Everything else — dimensions, pins, porches, data pins,
     # reset/enable — comes from the WAVESHARE-5-1024X600 model.
-    # Pixel clock: the model default is 16 MHz (~18 Hz refresh at
-    # 1024x600). A photo frame is mostly a static picture, so that is
-    # usually fine, but if you see flicker while a photo is drawing,
-    # uncomment one of these — both have been used on this board:
-    #   pclk_frequency: 30MHz   # ~35 Hz, used in a working 5B config
-    #   pclk_frequency: 52MHz   # ~60 Hz, tested on hardware to fix flicker
+    # Pixel clock: the model default is 16 MHz, only ~18 Hz refresh
+    # at 1024x600 — transitions tear and look jerky because the
+    # panel scans out so slowly. 52 MHz gives ~60 Hz and is the
+    # setting reported to fix flicker on this board. If your panel
+    # shows artifacts at 52 MHz, drop to 30MHz (~35 Hz, also used
+    # in working 5B configs).
+    pclk_frequency: 52MHz
 
 # LVGL owns this display (see the lvgl package for the photo widget).
 # Tell LVGL about the touchscreen so taps reach it.

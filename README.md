@@ -170,14 +170,24 @@ Compile caught and fixed two real bugs that config validation missed (`TemplateS
 
 ## Troubleshooting
 
+**Rough / jerky transitions (Waveshare 5B).** The ESPHome
+`WAVESHARE-5-1024X600` model's default pixel clock is 16 MHz —
+only ~18 Hz panel refresh at 1024x600 — so each new photo tears
+as it scans out. Add `pclk_frequency: 52MHz` to your `display:`
+block (~60 Hz; the 5B example now includes it). If your panel
+shows artifacts at 52 MHz, use `30MHz` (~35 Hz) instead. The LVGL
+package also dims the backdrop with image opacity rather than a
+separate full-screen overlay layer, removing one full-screen
+blend pass from every transition.
+
 **White box / light border around the edge of the screen.** LVGL's
 default theme gives plain objects its "card" style — a 2px grey
-border drawn after children — and the frame's full-screen black
-base and dim overlay are plain objects, so the border showed as a
-white box framing the picture. Fixed in the LVGL package: the
-full-screen objects (and the bottom layer) now set
-`border_width: 0`, `radius: 0`, and `pad_all: 0`. Update with
-`refresh: 0s` + Install; no YAML change needed.
+border drawn after children — and the frame's full-screen objects
+are plain objects, so the border showed as a white box framing
+the picture. Fixed in the LVGL package: the full-screen objects
+(and the bottom layer) now set `border_width: 0`, `radius: 0`,
+and `pad_all: 0`. Update with `refresh: 0s` + Install; no YAML
+change needed.
 
 **No clock or weather in the bottom-left corner.** The overlay is
 gated by the `show_clock_weather` substitution. It defaults to
