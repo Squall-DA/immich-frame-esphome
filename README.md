@@ -174,19 +174,20 @@ Compile caught and fixed two real bugs that config validation missed (`TemplateS
 `WAVESHARE-5-1024X600` model's default pixel clock is 16 MHz —
 only ~18 Hz panel refresh at 1024x600 — so each new photo tears
 as it scans out. Raising `pclk_frequency` in your `display:`
-block smooths transitions, but carefully: `52MHz` (~60 Hz)
-caused a **boot loop** on a real 5B (2026-12-11), probably PSRAM
-bandwidth starvation (60 Hz scanout alone needs ~74 MB/s).
-`30MHz` (~35 Hz) is the step to try, with a USB cable handy in
-case you need to reflash. The LVGL package also dims the
-backdrop with image opacity rather than a separate full-screen
-overlay layer, removing one full-screen blend pass from every
-transition.
+block is tempting, but this board has a low ceiling, measured on
+a real 5B (2026-12-11): `52MHz` (~60 Hz) caused a **boot loop**
+(probably PSRAM bandwidth starvation — 60 Hz scanout alone needs
+~74 MB/s) and `32MHz` (~37 Hz) flickered with artifacts. The
+16 MHz default is the known-stable setting; anything above it is
+an experiment with a USB cable handy. The LVGL package also dims
+the backdrop with image opacity rather than a separate
+full-screen overlay layer, removing one full-screen blend pass
+from every transition.
 
 **Boot loop after changing `pclk_frequency` / device not
 detected.** A boot-looping board never stays up long enough for
 WiFi/OTA, so recover over USB: remove the `pclk_frequency` line
-(or set `30MHz`) in your device YAML, plug the board into your
+in your device YAML, plug the board into your
 computer, and Install → "Plug into this computer" (Chrome/Edge
 for WebSerial) or "Plug into the computer running ESPHome
 Dashboard". If it keeps resetting or the serial port never

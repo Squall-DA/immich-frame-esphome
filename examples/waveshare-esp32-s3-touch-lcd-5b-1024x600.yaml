@@ -138,13 +138,13 @@ display:
     # reset/enable — comes from the WAVESHARE-5-1024X600 model.
     # Pixel clock: the model default is 16 MHz, only ~18 Hz refresh
     # at 1024x600, so transitions tear as they scan out. Raising it
-    # smooths transitions, but be careful: 52MHz (~60 Hz) caused a
-    # boot loop on a real 5B (2026-12-11) — likely PSRAM bandwidth
-    # starvation, since 60 Hz scanout alone needs ~74 MB/s. If you
-    # want to try, uncomment 30MHz (~35 Hz) and be ready to
-    # reflash over USB if the board boot-loops (hold BOOT while
-    # plugging in USB to force download mode):
-    #   pclk_frequency: 30MHz
+    # is tempting but this board has a low ceiling, measured on a
+    # real 5B (2026-12-11): 52MHz (~60 Hz) boot-loops (likely PSRAM
+    # bandwidth starvation — 60 Hz scanout alone needs ~74 MB/s)
+    # and 32MHz (~37 Hz) flickers with artifacts. The default is
+    # the known-stable setting; anything above it is an experiment
+    # with a USB cable handy (hold BOOT while plugging in USB to
+    # force download mode if it boot-loops).
 
 # LVGL owns this display (see the lvgl package for the photo widget).
 # Tell LVGL about the touchscreen so taps reach it.
