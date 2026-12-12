@@ -105,8 +105,9 @@ substitutions:
   # "english" for Fahrenheit, "metric" for Celsius.
   weather_units: "english"
   # "true" shows the photo's date (from Immich localDateTime) in
-  # the lower-right corner, LVGL package only. In a portrait
-  # diptych each photo gets its own date in its half's corner.
+  # the lower-right corner of the display, LVGL package only. In
+  # a portrait diptych both dates stack in the corner, the left
+  # photo's date above the right photo's.
   show_photo_date: "true"
   # How long each photo stays up, in seconds. This is the boot
   # default for the Slideshow interval number entity — change it

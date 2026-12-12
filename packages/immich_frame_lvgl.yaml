@@ -204,12 +204,12 @@ lvgl:
         y: -16
         text_color: 0xFFFFFF
         text_font: montserrat_22
-    # 5. Photo date, lower-right, same white + shadow style as the
-    # clock. Text/position are set by the layout script: single
-    # photo -> screen corner; diptych -> current photo's date in
-    # the left half's corner, partner's date in the right half's.
-    # Empty text (show_photo_date "false", or date unknown) renders
-    # nothing.
+    # 5. Photo date, lower-right corner of the display, same
+    # white + shadow style as the clock. Text/position are set by
+    # the layout script: single photo -> its date in the corner;
+    # diptych -> both dates stacked in the corner, the left
+    # photo's date above the right photo's. Empty text
+    # (show_photo_date "false", or date unknown) renders nothing.
     - label:
         id: immich_date_shadow
         text: ""
@@ -369,9 +369,9 @@ script:
             if (id(immich_current_slot) == 3) return -${display_width} / 4;
             if (id(immich_diptych_slot) == 3) return ${display_width} / 4;
             return 0;
-      # Photo date labels (lower-right, like the clock's style).
-      # Current photo: screen corner, or left half's corner in a
-      # diptych. Partner: right half's corner, diptych only.
+      # Photo date labels (lower-right corner, clock's style).
+      # Single photo: its date in the corner. Diptych: both dates
+      # stacked in the corner, left photo's above right photo's.
       - lvgl.label.update:
           id: immich_date_label
           text: !lambda |-
@@ -385,9 +385,8 @@ script:
               case 2: return id(immich_slot2_date);
               default: return id(immich_slot3_date);
             }
-          x: !lambda |-
-            return id(immich_diptych)
-                ? -(${display_width} / 2 + 16) : -16;
+          y: !lambda |-
+            return id(immich_diptych) ? -40 : -16;
       - lvgl.label.update:
           id: immich_date_shadow
           text: !lambda |-
@@ -401,9 +400,8 @@ script:
               case 2: return id(immich_slot2_date);
               default: return id(immich_slot3_date);
             }
-          x: !lambda |-
-            return id(immich_diptych)
-                ? -(${display_width} / 2 + 14) : -14;
+          y: !lambda |-
+            return id(immich_diptych) ? -38 : -14;
       - lvgl.label.update:
           id: immich_date_partner_label
           hidden: !lambda |-
