@@ -13,7 +13,7 @@ A digital photo frame for your self-hosted [Immich](https://immich.app) library,
 3. **Render — your display, your way.**
    - **LVGL (recommended):** a full-screen LVGL photo widget. LVGL widgets redraw automatically when the online image changes. Works on any LVGL-capable display. The screen is black (no grey bars): the current photo is shown over a dimmed, zoomed-to-cover copy of itself as a backdrop, and when the current photo and the next cached photo are both portrait they are shown side by side as a diptych. A clock + weather overlay (Google Home photo-frame style) is available — see [Clock and weather](#clock-and-weather).
    - **Display lambda:** draw the current ring slot (`immich_current_slot` + `immich_photo_0..3`) in your display's lambda. Works on every ESPHome display, including ones LVGL does not support. New photos appear on the next display refresh (5s in the example).
-4. **Control — stock ESPHome entities.** Next photo / Refresh buttons, Pause switch, Slideshow interval number (10 s–1 h, default 5 min), Photo source select (All / Favorites / Album / Person), plus Current photo / Status / Photos shown / Photos queued sensors. With `api:` these appear in Home Assistant. Without `api:`, add `web_server:` and they work in a browser, or drive Next from a touchscreen tap / physical button. The frame needs Immich, not Home Assistant.
+4. **Control — stock ESPHome entities.** Next photo / Refresh buttons, Pause and Display switches, Slideshow interval number (10 s–1 h, default 5 min), Photo source select (All / Favorites / Album / Person), plus Current photo / Status / Photos shown / Photos queued sensors. With `api:` these appear in Home Assistant. Without `api:`, add `web_server:` and they work in a browser, or drive Next from a touchscreen tap / physical button. The frame needs Immich, not Home Assistant.
 
 ## What you need
 
@@ -123,8 +123,11 @@ All of it is YAML substitutions in the device file — no C++ to edit:
 | `weather_units` | `english` | `english` for Fahrenheit, `metric` for Celsius. |
 | `show_photo_date` | `true` | `"true"` shows the photo's date (Immich `localDateTime`, e.g. `Dec 11, 2026`) in the lower-right corner (LVGL package only). In a portrait diptych both dates stack in the corner, the left photo's above the right photo's. Set `"false"` to hide it. |
 | `slideshow_interval_seconds` | `300` | How long each photo stays up, in seconds — the boot default for the Slideshow interval number entity. Change it at runtime in Home Assistant / the web UI (10 s to 1 h); the runtime value persists across reboots. |
+| `display_schedule` | `true` | `"true"` turns the display on/off on the schedule below. `"false"` = manual Display switch only. |
+| `display_on_time` | `06:00` | When the display turns on, 24-hour `"HH:MM"` in `clock_timezone`. |
+| `display_off_time` | `21:00` | When the display turns off. An on-time after the off-time means an overnight window (e.g. on `18:00`, off `02:00`). |
 
-Runtime (HA / web UI, no reflash): Photo source select, Slideshow interval, Pause, Next, Refresh.
+Runtime (HA / web UI, no reflash): Photo source select, Slideshow interval, Pause, Display, Next, Refresh.
 
 Notes and limits, honestly:
 
@@ -156,6 +159,26 @@ The overlay is on by default (`show_clock_weather: "true"`, LVGL package only): 
 - **Weather:** [Open-Meteo](https://open-meteo.com/) (`https://api.open-meteo.com/v1/forecast?...&current=temperature_2m,weather_code,is_day&temperature_unit=...`) — no API key, no account. Location from the `weather_zip` substitution (default `10001`, New York City): the ZIP is resolved to coordinates once per boot via Open-Meteo's geocoding API (`https://geocoding-api.open-meteo.com/v1/search?name=...`), then the forecast is fetched for those coordinates. Units from `weather_units`: `english` (Fahrenheit, default) or `metric` (Celsius). Refreshed every 30 minutes, and once shortly after boot if no reading has landed yet. WMO weather codes are mapped to a [Weather Icons](https://erikflowers.github.io/weather-icons/) glyph (sun/moon, cloud, fog, drizzle, rain, snow, storm, … — clear and partly-cloudy icons switch between day and night variants via Open-Meteo's `is_day`) plus short text (`Clear`, `Rain`, `Snow`, `Storm`, …) for the Home Assistant weather sensor. On windy days (sustained wind ≥ 25 mph / 40 km/h, or gusts ≥ 40 mph / 65 km/h) a windy icon replaces the clear/partly/cloudy icon — precipitation and storm icons still win — and the sensor text gains ", windy". The weather row stays blank if the request fails.
 - **Icon font:** ESPHome downloads the Weather Icons font (SIL OFL 1.1) at compile time and subsets it to the 16 glyphs used, so the machine building the firmware needs internet access (the download is cached afterwards). No file to upload.
 - **Photo date:** the lower-right corner shows when the photo was taken (`Dec 11, 2026`), from Immich's `localDateTime` in the same search response that queues the photo — no extra request, no EXIF needed. In a portrait diptych both dates stack in the corner, the left photo's date above the right photo's. Same white text + drop shadow as the clock. `show_photo_date: "false"` hides it.
+- **Display schedule:** by default the display turns on at 06:00 and off at 21:00 (`display_on_time` / `display_off_time`, `clock_timezone`). While off, the screen is blanked black and the slideshow does not advance. The **Display** switch in Home Assistant / the web UI overrides the schedule — turn it on at 10pm and it stays on until the next scheduled change (06:00, when the schedule re-applies). `display_schedule: "false"` disables the schedule for manual control only. The schedule needs the clock, so it applies once SNTP syncs after boot (including booting inside the off window).
+- **True backlight-off (optional, device-specific):** blanking is black pixels; turning the backlight itself off depends on your board. If your backlight is a switch/light, keep it in step with the package's `immich_display_on` global:
+
+  ```yaml
+  interval:
+    - interval: 1s
+      then:
+        - if:
+            condition:
+              lambda: 'return id(immich_display_on) && !id(my_backlight).state;'
+            then:
+              - switch.turn_on: my_backlight
+        - if:
+            condition:
+              lambda: 'return !id(immich_display_on) && id(my_backlight).state;'
+            then:
+              - switch.turn_off: my_backlight
+  ```
+
+  The Waveshare 5B example includes this wired to its CH422G backlight pin. In display-lambda mode there is no blank overlay — draw black while `immich_display_on` is false (the slideshow still pauses either way).
 - The overlay is LVGL-only. The SNTP component and the weather sensor exist in the core package either way, but the weather request never fires unless the overlay is enabled.
 
 ## Validation

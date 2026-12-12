@@ -154,7 +154,36 @@ lvgl:
   touchscreens:
     - touchscreen_id: my_touchscreen
 
-# Note: on this board the backlight is switched by the CH422G
-# expander (the model's enable pin) — it is on, not dimmable.
-# There is no PWM backlight output in ESPHome for it. Use the Pause
-# switch to stop the slideshow instead of dimming the screen.
+# Backlight: switched by the CH422G expander (the display model's
+# enable pin, CH422G #2) — on/off only, not dimmable; there is no
+# PWM backlight output in ESPHome for it. The switch below drives
+# the same pin (allow_other_uses) so the display schedule / Display
+# switch turns the backlight truly off, not just black. The 1s
+# interval keeps the backlight in step with the package's
+# immich_display_on global.
+switch:
+  - platform: gpio
+    id: immich_backlight
+    name: "Backlight"
+    internal: true
+    restore_mode: ALWAYS_ON
+    pin:
+      ch422g: io_ex
+      number: 2
+      mode:
+        output: true
+      allow_other_uses: true
+
+interval:
+  - interval: 1s
+    then:
+      - if:
+          condition:
+            lambda: 'return id(immich_display_on) && !id(immich_backlight).state;'
+          then:
+            - switch.turn_on: immich_backlight
+      - if:
+          condition:
+            lambda: 'return !id(immich_display_on) && id(immich_backlight).state;'
+          then:
+            - switch.turn_off: immich_backlight

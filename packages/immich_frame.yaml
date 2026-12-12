@@ -114,6 +114,15 @@ substitutions:
   # at runtime in Home Assistant / the web UI (10s to 1h) and the
   # runtime value persists across reboots.
   slideshow_interval_seconds: "300"
+  # Display schedule: "true" turns the display on at
+  # display_on_time and off at display_off_time (24-hour "HH:MM",
+  # clock_timezone; an on-time after the off-time means an
+  # overnight window). The Display switch in Home Assistant /
+  # the web UI overrides the schedule until the next scheduled
+  # change. Set display_schedule: "false" for manual control only.
+  display_schedule: "true"
+  display_on_time: "06:00"
+  display_off_time: "21:00"
 
 # Stock components this package relies on. `json:` is needed for the
 # Immich search response and the Open-Meteo weather reply; `http_request:`
@@ -187,6 +196,19 @@ globals:
     type: std::string
     restore_value: no
     initial_value: '""'
+  # Display power: schedule + Display switch override. The LVGL
+  # package blanks the screen while this is false; the slideshow
+  # does not advance. immich_schedule_state remembers what the
+  # schedule last asked for (-1 = not yet applied since boot), so
+  # a manual override holds until the next scheduled change.
+  - id: immich_display_on
+    type: bool
+    restore_value: no
+    initial_value: 'true'
+  - id: immich_schedule_state
+    type: int
+    restore_value: no
+    initial_value: '-1'
   # Formatted photo date held by each slot, like "Dec 11, 2026"
   # ("" = unknown). Filled when the slot is assigned an asset.
   - id: immich_slot0_date
@@ -317,6 +339,7 @@ image:
             id(immich_advance_pending) = false;
             id(immich_show_next).execute();
           } else if (!id(immich_paused).state &&
+                     id(immich_display_on) &&
                      id(immich_seconds_elapsed) >=
                          (int) id(immich_interval_seconds).state) {
             // Slideshow was due while this photo was downloading.
@@ -358,6 +381,7 @@ image:
             id(immich_advance_pending) = false;
             id(immich_show_next).execute();
           } else if (!id(immich_paused).state &&
+                     id(immich_display_on) &&
                      id(immich_seconds_elapsed) >=
                          (int) id(immich_interval_seconds).state) {
             id(immich_show_next).execute();
@@ -395,6 +419,7 @@ image:
             id(immich_advance_pending) = false;
             id(immich_show_next).execute();
           } else if (!id(immich_paused).state &&
+                     id(immich_display_on) &&
                      id(immich_seconds_elapsed) >=
                          (int) id(immich_interval_seconds).state) {
             id(immich_show_next).execute();
@@ -432,6 +457,7 @@ image:
             id(immich_advance_pending) = false;
             id(immich_show_next).execute();
           } else if (!id(immich_paused).state &&
+                     id(immich_display_on) &&
                      id(immich_seconds_elapsed) >=
                          (int) id(immich_interval_seconds).state) {
             id(immich_show_next).execute();
@@ -509,6 +535,16 @@ switch:
     icon: "mdi:pause"
     optimistic: true
     restore_mode: RESTORE_DEFAULT_OFF
+  - platform: template
+    id: immich_display_switch
+    name: "Display"
+    icon: "mdi:monitor"
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+    on_turn_on:
+      - lambda: 'id(immich_display_on) = true;'
+    on_turn_off:
+      - lambda: 'id(immich_display_on) = false;'
 
 number:
   - platform: template
@@ -1259,6 +1295,7 @@ interval:
           condition:
             lambda: |-
               return !id(immich_paused).state &&
+                     id(immich_display_on) &&
                      id(immich_seconds_elapsed) >=
                          (int) id(immich_interval_seconds).state;
           then:
@@ -1268,3 +1305,35 @@ interval:
   - interval: 30min
     then:
       - script.execute: immich_fetch_weather
+  # Display schedule: check every 30s whether the on/off window
+  # has flipped since the schedule last applied. Checking state
+  # (instead of firing at exact times) also gets the right answer
+  # at boot and after clock sync. A manual Display-switch override
+  # is left alone until the window next flips.
+  - interval: 30s
+    then:
+      - lambda: |-
+          if (!${display_schedule}) return;
+          auto now = id(immich_clock_time).now();
+          if (!now.is_valid()) return;
+          auto parse_hhmm = [](const char *t) {
+            return ((t[0] - '0') * 10 + (t[1] - '0')) * 60 +
+                   (t[3] - '0') * 10 + (t[4] - '0');
+          };
+          int on_m = parse_hhmm("${display_on_time}");
+          int off_m = parse_hhmm("${display_off_time}");
+          int cur = now.hour * 60 + now.minute;
+          bool should_on;
+          if (on_m == off_m) should_on = true;
+          else if (on_m < off_m)
+            should_on = cur >= on_m && cur < off_m;
+          else
+            should_on = cur >= on_m || cur < off_m;
+          int want = should_on ? 1 : 0;
+          if (id(immich_schedule_state) != want) {
+            id(immich_schedule_state) = want;
+            ESP_LOGI("immich_frame", "Display schedule: turning %s",
+                     should_on ? "on" : "off");
+            if (should_on) id(immich_display_switch).turn_on();
+            else id(immich_display_switch).turn_off();
+          }
