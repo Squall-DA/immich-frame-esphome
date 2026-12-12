@@ -147,7 +147,7 @@ Lowering `prefetch_count` shrinks the ring in use (the 4 components still exist 
 
 ## Clock and weather
 
-The overlay is on by default (`show_clock_weather: "true"`, LVGL package only): a Google Home photo-frame style overlay in the bottom-left corner with the time in large text and the current weather below it, e.g. `14:32` / `42F Cloudy`. Set `show_clock_weather: "false"` in your device YAML to hide it.
+The overlay is on by default (`show_clock_weather: "true"`, LVGL package only): a Google Home photo-frame style overlay in the bottom-left corner with the time in large text (12-hour with AM/PM) and the current weather below it, e.g. `2:32 PM` / `42F Cloudy`. The white text has a black drop shadow so it stays readable against bright photos. Set `show_clock_weather: "false"` in your device YAML to hide it.
 
 - **Clock:** SNTP — no Home Assistant needed. Timezone from the `clock_timezone` substitution (IANA name, default `America/New_York`). The clock shows nothing until the first SNTP sync, a few seconds after WiFi connects, and refreshes every 30 seconds.
 - **Weather:** [Open-Meteo](https://open-meteo.com/) (`https://api.open-meteo.com/v1/forecast?...&current=temperature_2m,weather_code&temperature_unit=fahrenheit`) — no API key, no account. Location from the `weather_zip` substitution (default `10001`, New York City): the ZIP is resolved to coordinates once per boot via Open-Meteo's geocoding API (`https://geocoding-api.open-meteo.com/v1/search?name=...`), then the forecast is fetched for those coordinates. Refreshed every 30 minutes, and once shortly after boot if no reading has landed yet. WMO weather codes are mapped to short text (`Clear`, `Rain`, `Snow`, `Storm`, …). The weather label stays blank if the request fails.

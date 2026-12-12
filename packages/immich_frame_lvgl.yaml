@@ -140,7 +140,29 @@ lvgl:
         hidden: true
     # 5. Clock + weather, bottom-left. The text is filled in by the
     # overlay interval below; empty text renders nothing, so these
-    # are invisible unless `show_clock_weather: "true"`.
+    # are invisible unless `show_clock_weather: "true"`. Each white
+    # label has a black copy offset by 2px behind it as a drop
+    # shadow (LVGL has no text-shadow style), so the text stays
+    # readable against bright photos. The interval sets the same
+    # text on both copies.
+    - label:
+        id: immich_clock_shadow
+        text: ""
+        align: BOTTOM_LEFT
+        x: 18
+        y: -50
+        text_color: 0x000000
+        text_opa: 70%
+        text_font: montserrat_28
+    - label:
+        id: immich_weather_shadow
+        text: ""
+        align: BOTTOM_LEFT
+        x: 18
+        y: -14
+        text_color: 0x000000
+        text_opa: 70%
+        text_font: montserrat_18
     - label:
         id: immich_clock_label
         text: ""
@@ -305,13 +327,39 @@ interval:
           condition:
             lambda: 'return ${show_clock_weather};'
           then:
+            # 12-hour clock with AM/PM, formatted by hand so the
+            # hour has no leading zero ("7:05 PM", not "07:05 PM").
+            # Written out twice — once for the label, once for its
+            # drop shadow — because ESPHome YAML has no way to share
+            # one lambda between two actions.
             - lvgl.label.update:
                 id: immich_clock_label
                 text: !lambda |-
                   auto t = id(immich_clock_time).now();
-                  return t.is_valid() ? t.strftime("%H:%M") : std::string("");
+                  if (!t.is_valid()) return std::string("");
+                  int hour12 = t.hour % 12;
+                  if (hour12 == 0) hour12 = 12;
+                  char buf[16];
+                  snprintf(buf, sizeof(buf), "%d:%02d %s", hour12,
+                           t.minute, t.hour < 12 ? "AM" : "PM");
+                  return std::string(buf);
+            - lvgl.label.update:
+                id: immich_clock_shadow
+                text: !lambda |-
+                  auto t = id(immich_clock_time).now();
+                  if (!t.is_valid()) return std::string("");
+                  int hour12 = t.hour % 12;
+                  if (hour12 == 0) hour12 = 12;
+                  char buf[16];
+                  snprintf(buf, sizeof(buf), "%d:%02d %s", hour12,
+                           t.minute, t.hour < 12 ? "AM" : "PM");
+                  return std::string(buf);
             - lvgl.label.update:
                 id: immich_weather_label
+                text: !lambda |-
+                  return id(immich_weather_summary);
+            - lvgl.label.update:
+                id: immich_weather_shadow
                 text: !lambda |-
                   return id(immich_weather_summary);
             # Retry an empty summary promptly at boot, but stop
