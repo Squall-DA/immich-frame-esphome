@@ -227,6 +227,18 @@ after connecting) to force download mode, then install. A
 charge-only USB cable also causes "not detected" — try a data
 cable. Once the known-good build is on, WiFi/OTA work again.
 
+**Whole screen goes black about every 15 minutes, then photos
+return.** Check whether Home Assistant can still reach the frame.
+ESPHome's `api:` component reboots the device after 15 minutes
+with no API client connected, so moving the frame to another
+subnet or VLAN, blocking mDNS, or taking Home Assistant down can
+produce a perfectly regular black-screen reboot even though WiFi
+and Immich work fine. The examples now set `reboot_timeout: 0s`
+under `api:`; add that line to an older dashboard YAML yourself,
+because package updates cannot change its device-side `api:` block.
+Fixing HA reachability is still worthwhile if you want the
+entities, but the frame should not depend on it to stay up.
+
 **Flickering white halo around the edges (Waveshare 5B).** This is
 a known board hardware fault, not WiFi, LVGL, or the photo
 backdrop. On affected 1024x600 boards, switching CH422G #2

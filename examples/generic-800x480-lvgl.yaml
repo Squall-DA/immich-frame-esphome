@@ -64,6 +64,11 @@ wifi:
     - script.execute: immich_fetch_batch
 
 api:
+  # A photo frame must keep running when Home Assistant cannot
+  # reach it (different VLAN/subnet, HA down, mDNS blocked).
+  # ESPHome otherwise reboots after 15 minutes with no API client,
+  # which looks like the screen going black every quarter hour.
+  reboot_timeout: 0s
   encryption:
     key: !secret api_encryption_key
 
