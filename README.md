@@ -13,7 +13,7 @@ A digital photo frame for your self-hosted [Immich](https://immich.app) library,
 3. **Render — your display, your way.**
    - **LVGL (recommended):** a full-screen LVGL photo widget. LVGL widgets redraw automatically when the online image changes. Works on any LVGL-capable display. The screen is black (no grey bars): the current photo is shown over a dimmed, zoomed-to-cover copy of itself as a backdrop, and when the current photo and the next cached photo are both portrait they are shown side by side as a diptych. A clock + weather overlay (Google Home photo-frame style) is available — see [Clock and weather](#clock-and-weather).
    - **Display lambda:** draw the current ring slot (`immich_current_slot` + `immich_photo_0..3`) in your display's lambda. Works on every ESPHome display, including ones LVGL does not support. New photos appear on the next display refresh (5s in the example).
-4. **Control — stock ESPHome entities.** Next photo / Refresh buttons, Pause and Display switches, Slideshow interval number (10 s–1 h, default 5 min), Photo source select (All / Favorites / Album / Person), plus Current photo / Status / Photos shown / Photos queued sensors. With `api:` these appear in Home Assistant. Without `api:`, add `web_server:` and they work in a browser, or drive Next from a touchscreen tap / physical button. The frame needs Immich, not Home Assistant.
+4. **Control — stock ESPHome entities.** Photo source (All / Favorites / Album / Person), Album IDs, Person IDs, Slideshow interval (10 s–1 h, default 5 min), Pause, Display, Display schedule with on/off time pickers, Show clock and weather, Show photo date, Weather ZIP, Next / Refresh, and Restore YAML defaults, plus Current photo / Status / Photos shown / Photos queued sensors. Runtime values persist across reboots. The examples include the frame's own authenticated web settings page (`packages/immich_frame_web.yaml`); with `api:` the same entities also appear in Home Assistant. The frame needs Immich, not Home Assistant.
 
 ## What you need
 
@@ -74,7 +74,8 @@ are:
 | Secret | What it is |
 |---|---|
 | `wifi_ssid`, `wifi_password` | Your WiFi network. |
-| `api_encryption_key` | The 32-byte base64 key that encrypts the native API connection between the frame and Home Assistant. This is **not** an Immich or Home Assistant account password — it is a random key ESPHome generates for the device. The dashboard generates one automatically when you create a device with the New Device wizard (it stores it in `secrets.yaml`, possibly under a device-specific name — make sure there is an entry literally called `api_encryption_key` with that value, or change the `!secret` name in the YAML to match). If you pasted an example YAML into an existing device instead, the wizard never ran for it, so add the entry yourself: generate a key with `openssl rand -base64 32` (any Linux/macOS terminal, or the Home Assistant terminal) and paste the output as the value. The same key can be reused for several devices. Home Assistant asks for this same key when you add the frame under Settings → Devices & Services → ESPHome. If you do not want the Home Assistant API at all, delete the `api:` block from the device YAML — the frame then works standalone (add `web_server:` for browser controls) and `api_encryption_key` is not needed. |
+| `api_encryption_key` | The 32-byte base64 key that encrypts the native API connection between the frame and Home Assistant. This is **not** an Immich or Home Assistant account password — it is a random key ESPHome generates for the device. The dashboard generates one automatically when you create a device with the New Device wizard (it stores it in `secrets.yaml`, possibly under a device-specific name — make sure there is an entry literally called `api_encryption_key` with that value, or change the `!secret` name in the YAML to match). If you pasted an example YAML into an existing device instead, the wizard never ran for it, so add the entry yourself: generate a key with `openssl rand -base64 32` (any Linux/macOS terminal, or the Home Assistant terminal) and paste the output as the value. The same key can be reused for several devices. Home Assistant asks for this same key when you add the frame under Settings → Devices & Services → ESPHome. If you do not want the Home Assistant API at all, delete the `api:` block from the device YAML — the frame and its web settings page then work standalone and `api_encryption_key` is not needed. |
+| `web_username`, `web_password` | Login for the frame's own web settings page. Pick any username and password — there is no default. The page is plain HTTP on your LAN (digest auth), so do not port-forward the frame. If you remove `packages/immich_frame_web.yaml` from the device YAML, these are not needed. |
 | `ota_password` | Password for wireless firmware updates. Pick any password. |
 | `immich_api_key` | Your Immich API key — see [Immich API key permissions](#immich-api-key-permissions). |
 
@@ -94,6 +95,7 @@ esphome run examples/waveshare-esp32-s3-touch-lcd-5b-1024x600.yaml
 |---|---|
 | `packages/immich_frame.yaml` | Core: Immich search, queue, slideshow timer, HA entities, `online_image`. Include in every device. |
 | `packages/immich_frame_lvgl.yaml` | LVGL rendering: black base, dimmed zoomed backdrop, photo widgets (one per ring slot), portrait diptych, clock + weather labels. Include for LVGL displays. |
+| `packages/immich_frame_web.yaml` | Optional authenticated web settings page (stock ESPHome `web_server`, embedded UI, no internet needed). Included in every example; remove it if you do not want a web page. |
 | `examples/waveshare-esp32-s3-touch-lcd-5.yaml` | Complete LVGL example, 800×480, GT911 touch (tap = next). Pin map from the tested ESPHome `rpi_dpi_rgb` example for this board family — **not yet flashed on a 5B, verify against your schematic**. |
 | `examples/waveshare-esp32-s3-touch-lcd-5b-1024x600.yaml` | Complete LVGL example for the upgraded 5B, 1024×600, GT911 touch (tap = next). Uses ESPHome's built-in `mipi_rgb` model `WAVESHARE-5-1024X600` (ESPHome ≥ 2025.11.0) instead of hand-written pins/timings — **flashed on hardware Dec 10, 2026, works**. Clock + weather overlay on. |
 | `examples/generic-ili9341-320x240.yaml` | Complete lambda example, 320×240 SPI TFT, no HA. The pattern to copy for any display. |
@@ -112,22 +114,30 @@ All of it is YAML substitutions in the device file — no C++ to edit:
 | `image_type` | `RGB565` | `GRAYSCALE` / `BINARY` for non-colour displays. `RGB111` cannot be used with LVGL. |
 | `batch_size` | `10` | Random assets per Immich call. Larger = fewer calls, more RAM in the queue (IDs only, so cheap). |
 | `thumbnail_size` | `preview` | `preview` is small/fast; `full` is larger/slower. |
-| `album_ids` / `person_ids` | (empty) | Comma-separated UUIDs. Find them in Immich URLs / person pages. Only used when the photo source is Album / Person — see below. |
-| `photo_source` | `All` | The Photo source select's value at boot: `All`, `Favorites`, `Album`, or `Person`. Changeable at runtime in Home Assistant, but the select resets to this value on every reboot. |
+| `album_ids` / `person_ids` | (empty) | First-boot values for the Album IDs / Person IDs text entities. Comma-separated UUIDs; find them in Immich URLs / person pages. Only used when the photo source is Album / Person. Runtime edits persist. |
+| `photo_source` | `All` | The Photo source select's first-boot value: `All`, `Favorites`, `Album`, or `Person`. Runtime changes persist across reboots. |
 | `immich_search_style` | `legacy` | `legacy` = flat body (`albumIds`, `type`, …). `filter` = Immich ≥ 3.2 body (`{"filter": {"albumIds": {"any": [...]}, "type": {"eq": "IMAGE"}}}`); flat fields must not be mixed with `filter`. If Immich returns HTTP 400 on search, switch to `filter`. |
 | `image_double_buffer` | — | Removed: the ring gives every slot its own buffer, so the photo on screen is never disturbed by a download into another slot. The old single-image setup needed `double_buffer: true`; the ring images are fixed at `double_buffer: false`. |
 | `prefetch_count` | `3` | Photos cached ahead of the one on screen (0–3). 3 = instant advance on a board with PSRAM. 0 = old behaviour (one slot, download on demand) — use on RAM-tight boards without PSRAM; see [RAM and the prefetch ring](#ram-and-the-prefetch-ring). Above 3 is clamped to 3 at runtime. |
-| `show_clock_weather` | `true` | `"true"` shows the clock + weather overlay (LVGL package only). Set `"false"` to hide it (or if the frame has no internet for NTP / Open-Meteo). |
+| `show_clock_weather` | `true` | First-boot value for the Show clock and weather switch (LVGL package only). Runtime changes persist. |
 | `clock_timezone` | `America/New_York` | IANA timezone for the clock overlay. |
-| `weather_zip` | `10001` | US ZIP code for the Open-Meteo weather lookup (default: New York City). Resolved to coordinates at runtime via Open-Meteo's geocoding API — no key needed. If the ZIP is in a different timezone, set `clock_timezone` to match. |
+| `weather_zip` | `10001` | First-boot value for the Weather ZIP text entity (default: New York City). Resolved via Open-Meteo's geocoding API — no key needed. Runtime edits persist and re-geocode immediately. If the ZIP is in a different timezone, set `clock_timezone` to match. |
 | `weather_units` | `english` | `english` for Fahrenheit, `metric` for Celsius. |
-| `show_photo_date` | `true` | `"true"` shows the photo's date (Immich `localDateTime`, e.g. `Dec 11, 2026`) in the lower-right corner (LVGL package only). In a portrait diptych both dates stack in the corner, the left photo's above the right photo's. Set `"false"` to hide it. |
-| `slideshow_interval_seconds` | `300` | How long each photo stays up, in seconds — the boot default for the Slideshow interval number entity. Change it at runtime in Home Assistant / the web UI (10 s to 1 h); the runtime value persists across reboots. |
-| `display_schedule` | `true` | `"true"` turns the display on/off on the schedule below. `"false"` = manual Display switch only. |
-| `display_on_time` | `06:00` | When the display turns on, 24-hour `"HH:MM"` in `clock_timezone`. |
-| `display_off_time` | `21:00` | When the display turns off. An on-time after the off-time means an overnight window (e.g. on `18:00`, off `02:00`). |
+| `show_photo_date` | `true` | First-boot value for the Show photo date switch. The date (Immich `localDateTime`, e.g. `Dec 11, 2026`) sits in the lower-right corner (LVGL package only); in a portrait diptych both dates stack there, the left photo's above the right photo's. Runtime changes persist. |
+| `slideshow_interval_seconds` | `300` | How long each photo stays up, in seconds — the first-boot default for the Slideshow interval number entity (10 s to 1 h). Runtime changes persist. |
+| `display_schedule` | `true` | First-boot value for the Display schedule switch. Runtime changes persist; turning it off returns to manual Display-switch control and turns the display on. |
+| `display_on_time` | `06:00` | First-boot value for the Display on time picker, 24-hour `"HH:MM"` in `clock_timezone`. Runtime changes persist and apply within 30 s. |
+| `display_off_time` | `21:00` | First-boot value for the Display off time picker. An on-time after the off-time means an overnight window (e.g. on `18:00`, off `02:00`). Runtime changes persist and apply within 30 s. |
 
-Runtime (HA / web UI, no reflash): Photo source select, Slideshow interval, Pause, Display, Next, Refresh.
+Runtime (web settings page / HA, no reflash): Photo source, Album IDs, Person IDs, Slideshow interval, Pause, Display, Display schedule, Display on/off times, Show clock and weather, Show photo date, Weather ZIP, Next, Refresh, Restore YAML defaults. Changing the source or the active filter IDs drops queued/prefetched photos from the old filter and fetches a fresh batch immediately; the photo on screen stays until the first new-filter photo downloads. Album/Person with empty IDs reports an error in Status instead of silently showing the whole library.
+
+### Web settings page
+
+Open `http://<frame-ip>/` and sign in with the `web_username` / `web_password` secrets. The page is ESPHome's stock web interface, embedded in the firmware (`local: true`, ~78 KB flash), so it works with no internet and no Home Assistant. It is plain HTTP with digest authentication — keep it on your LAN and do not port-forward it. The Immich API key is never sent to the browser. Album/person selection is by UUID text field (comma-separated for several); there is no name picker, because stock ESPHome select options are compile-time only.
+
+Runtime settings persist in flash, so editing a substitution in YAML after first boot does **not** change the frame by itself. Use the **Restore YAML defaults** button on the settings page (or in HA) to put every runtime setting back to its YAML value.
+
+Upgrading an existing dashboard YAML: add `- packages/immich_frame_web.yaml` to the package `files:` list, add `web_username` / `web_password` to your dashboard secrets, set `refresh: 0s` for one install, then restore `refresh: 1d` if you like.
 
 Notes and limits, honestly:
 
@@ -153,13 +163,13 @@ Lowering `prefetch_count` shrinks the ring in use (the 4 components still exist 
 
 ## Clock and weather
 
-The overlay is on by default (`show_clock_weather: "true"`, LVGL package only): a Google Home photo-frame style overlay in the bottom-left corner with the time in large 44px text (12-hour with AM/PM) and the current weather below it as a 44px condition icon plus 32px temperature, sized to read easily on a desk, e.g. `2:32 PM` / sun icon + `42F`. The white text and icon have a black drop shadow so they stay readable against bright photos. Set `show_clock_weather: "false"` in your device YAML to hide it.
+The overlay is on by default (`show_clock_weather: "true"`, LVGL package only): a Google Home photo-frame style overlay in the bottom-left corner with the time in large 44px text (12-hour with AM/PM) and the current weather below it as a 44px condition icon plus 32px temperature, sized to read easily on a desk, e.g. `2:32 PM` / sun icon + `42F`. The white text and icon have a black drop shadow so they stay readable against bright photos. Turn off **Show clock and weather** on the web settings page / in HA to hide it (the `show_clock_weather` substitution is only the first-boot default).
 
 - **Clock:** SNTP — no Home Assistant needed. Timezone from the `clock_timezone` substitution (IANA name, default `America/New_York`). The clock shows nothing until the first SNTP sync, a few seconds after WiFi connects, and refreshes every 30 seconds.
-- **Weather:** [Open-Meteo](https://open-meteo.com/) (`https://api.open-meteo.com/v1/forecast?...&current=temperature_2m,weather_code,is_day&temperature_unit=...`) — no API key, no account. Location from the `weather_zip` substitution (default `10001`, New York City): the ZIP is resolved to coordinates once per boot via Open-Meteo's geocoding API (`https://geocoding-api.open-meteo.com/v1/search?name=...`), then the forecast is fetched for those coordinates. Units from `weather_units`: `english` (Fahrenheit, default) or `metric` (Celsius). Refreshed every 30 minutes, and once shortly after boot if no reading has landed yet. WMO weather codes are mapped to a [Weather Icons](https://erikflowers.github.io/weather-icons/) glyph (sun/moon, cloud, fog, drizzle, rain, snow, storm, … — clear and partly-cloudy icons switch between day and night variants via Open-Meteo's `is_day`) plus short text (`Clear`, `Rain`, `Snow`, `Storm`, …) for the Home Assistant weather sensor. On windy days (sustained wind ≥ 25 mph / 40 km/h, or gusts ≥ 40 mph / 65 km/h) a windy icon replaces the clear/partly/cloudy icon — precipitation and storm icons still win — and the sensor text gains ", windy". The weather row stays blank if the request fails.
+- **Weather:** [Open-Meteo](https://open-meteo.com/) (`https://api.open-meteo.com/v1/forecast?...&current=temperature_2m,weather_code,is_day&temperature_unit=...`) — no API key, no account. Location from the Weather ZIP entity (first-boot default `10001`, New York City): the ZIP is resolved to coordinates at boot and whenever it is edited via Open-Meteo's geocoding API (`https://geocoding-api.open-meteo.com/v1/search?name=...`), then the forecast is fetched for those coordinates. Units from `weather_units`: `english` (Fahrenheit, default) or `metric` (Celsius). Refreshed every 30 minutes, and once shortly after boot if no reading has landed yet. WMO weather codes are mapped to a [Weather Icons](https://erikflowers.github.io/weather-icons/) glyph (sun/moon, cloud, fog, drizzle, rain, snow, storm, … — clear and partly-cloudy icons switch between day and night variants via Open-Meteo's `is_day`) plus short text (`Clear`, `Rain`, `Snow`, `Storm`, …) for the Home Assistant weather sensor. On windy days (sustained wind ≥ 25 mph / 40 km/h, or gusts ≥ 40 mph / 65 km/h) a windy icon replaces the clear/partly/cloudy icon — precipitation and storm icons still win — and the sensor text gains ", windy". The weather row stays blank if the request fails.
 - **Icon font:** ESPHome downloads the Weather Icons font (SIL OFL 1.1) at compile time and subsets it to the 16 glyphs used, so the machine building the firmware needs internet access (the download is cached afterwards). No file to upload.
 - **Photo date:** the lower-right corner shows when the photo was taken (`Dec 11, 2026`), from Immich's `localDateTime` in the same search response that queues the photo — no extra request, no EXIF needed. In a portrait diptych both dates stack in the corner, the left photo's date above the right photo's. Same white text + drop shadow as the clock. `show_photo_date: "false"` hides it.
-- **Display schedule:** by default the display turns on at 06:00 and off at 21:00 (`display_on_time` / `display_off_time`, `clock_timezone`). While off, the screen is blanked black and the slideshow does not advance. The **Display** switch in Home Assistant / the web UI overrides the schedule — turn it on at 10pm and it stays on until the next scheduled change (06:00, when the schedule re-applies). `display_schedule: "false"` disables the schedule for manual control only. The schedule needs the clock, so it applies once SNTP syncs after boot (including booting inside the off window).
+- **Display schedule:** by default the display turns on at 06:00 and off at 21:00 (`display_on_time` / `display_off_time`, `clock_timezone`). While off, the screen is blanked black and the slideshow does not advance. The **Display** switch in Home Assistant / the web UI overrides the schedule — turn it on at 10pm and it stays on until the next scheduled change (06:00, when the schedule re-applies). Turning **Display schedule** off returns to manual control only. The on/off times are time-picker entities on the settings page / in HA. The schedule needs the clock, so it applies once SNTP syncs after boot (including booting inside the off window).
 - **True backlight-off (optional, device-specific):** blanking is black pixels; turning the backlight itself off depends on your board. If your backlight is a switch/light, keep it in step with the package's `immich_display_on` global:
 
   ```yaml
@@ -268,23 +278,19 @@ the picture. Fixed in the LVGL package: the full-screen objects
 and `pad_all: 0`. Update with `refresh: 0s` + Install; no YAML
 change needed.
 
-**No clock or weather in the bottom-left corner.** The overlay is
-gated by the `show_clock_weather` substitution. It defaults to
-`"true"` now, but it used to default to `"false"` with only the
-Waveshare 5B example turning it on — so a device YAML pasted into
-the dashboard before the overlay existed has no
-`show_clock_weather` line and the overlay silently never appeared
-(both labels stay blank, because the same gate controls the label
-updates, the ZIP geocoding, and the weather fetch). Update with
-`refresh: 0s` + Install and it appears; no YAML change needed. If
+**No clock or weather in the bottom-left corner.** Check the
+**Show clock and weather** switch on the web settings page / in HA
+is on (the `show_clock_weather` substitution is only its
+first-boot default). If
 the clock shows but the weather stays blank, the frame can't reach
 Open-Meteo (or the ZIP didn't resolve): the log shows
 `Geocoding request failed` / `Open-Meteo request failed`, retries
 promptly a few times, then backs off to the 30-minute interval. If
 neither shows and the overlay is enabled, the frame likely has no
 internet at all — SNTP and Open-Meteo both need it, while Immich
-on the LAN does not. Set `weather_zip` to your own ZIP (default is
-New York City, `10001`) and `clock_timezone` to match.
+on the LAN does not. Set **Weather ZIP** on the settings page to your own ZIP
+(first-boot default is New York City, `10001`) and
+`clock_timezone` in YAML to match.
 
 **Vertical coloured stripes around the photo, and the log repeats
 `lv_draw_sw_transform: Color format 0x12 is not enabled`.** The
@@ -336,19 +342,17 @@ search HTTP 400`** — switch `immich_search_style` to `filter`
 (Immich ≥ 3.2).
 
 **Album / person filter seems ignored — photos look random from the
-whole library.** Setting `album_ids` / `person_ids` only fills the
-list; the filter is only sent to Immich when the Photo source select
-is on Album / Person. The select defaults to All, and it resets to
-its boot value on every reboot, so a person UUID in the YAML with the
-source on All returns unfiltered random photos. Fix it two ways:
-set Photo source to Person (or Album) in Home Assistant and tap
-Refresh for right now, and add `photo_source: "Person"` to the
-substitutions in your device YAML so it sticks across reboots. The
-device log now prints `Fetching batch: source=... album_ids=...
-person_ids=...` on every fetch, so you can see exactly what Immich
-was asked for. Note: up to 3 photos already downloaded into the
-prefetch ring before the switch will still show first; after those,
-every photo comes from the filter. If the log shows
+whole library.** The IDs alone do not filter anything: **Photo
+source** must be Album or Person, with the matching IDs in the
+**Album IDs** / **Person IDs** fields on the web settings page / in
+HA. Both persist across reboots. Changing the source or the active
+IDs drops queued and prefetched photos from the old filter and
+fetches immediately, so only the photo already on screen (and its
+diptych partner) can still be from the old filter. Album/Person
+with empty IDs shows an error in Status rather than falling back
+to the whole library. The device log prints `Fetching batch:
+source=... album_ids=... person_ids=...` on every fetch, so you
+can see exactly what Immich was asked for. If the log shows
 `source=Person` with your UUID and the photos are *still* random,
 check that the UUID is a person UUID (Immich person page URL) and
 that your Immich version matches `immich_search_style` (`filter`
@@ -364,7 +368,7 @@ for ≥ 3.2).
 | Rendering | Custom LVGL photo buffer / slideshow | Stock LVGL widget or display lambda |
 | Photo selection | Smart playlists, portrait pairing, warm tone, schedules | Random batch + album/person/favorites filter, prefetch ring, portrait diptych, clock + weather overlay |
 | Home Assistant | Optional | Optional |
-| Web settings UI | Built-in | ESPHome `web_server:` / HA entities instead |
+| Web settings UI | Built-in | Stock ESPHome `web_server:` page with persistent settings entities (album/person by UUID, no name picker) |
 
 If you want espframe's portrait pairing, warm-tone LUTs, or its web settings page, those are the features to port next — on top of this core, not instead of it.
 

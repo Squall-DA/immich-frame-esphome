@@ -12,9 +12,9 @@
 # within ~5s of download instead of instantly. For a photo frame
 # that is fine.
 #
-# No Home Assistant in this file: no `api:`, no `ota:` password
-# requirement beyond the platform default. Add `web_server:` if you
-# want the Next / Pause controls in a browser.
+# No Home Assistant in this file: no `api:`. The web package gives
+# the frame its own authenticated settings page at
+# http://<frame-ip>/ (web_username / web_password secrets).
 #
 # Note: ESPHome 2026.11 warns `ili9xxx` is deprecated and will be
 # removed in 2027.5.0 — migrate this display block to `mipi_spi`
@@ -47,6 +47,7 @@ packages:
     ref: main
     files:
       - packages/immich_frame.yaml
+      - packages/immich_frame_web.yaml
     refresh: 1d
 
 esphome:
@@ -72,9 +73,6 @@ wifi:
 
 ota:
   - platform: esphome
-
-web_server:
-  port: 80
 
 spi:
   clk_pin: 18

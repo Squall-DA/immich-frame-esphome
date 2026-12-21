@@ -97,6 +97,20 @@ def main():
           and "geocoding-api.open-meteo.com" in core_text)
     check("core: no lat/lon weather substitutions left",
           "  weather_lat:" not in core_text and "  weather_lon:" not in core_text)
+    check("core: runtime settings entities present",
+          all(x in core_text for x in [
+              "immich_album_ids", "immich_person_ids",
+              "immich_weather_zip", "immich_display_on_time",
+              "immich_display_off_time", "immich_schedule_switch",
+              "immich_clock_weather_switch",
+              "immich_photo_date_switch",
+              "immich_restore_defaults",
+              "immich_apply_filter_change"]))
+    web_text = (ROOT / "packages" / "immich_frame_web.yaml").read_text(encoding="utf-8")
+    check("web: authenticated local settings page",
+          "web_server:" in web_text and "local: true" in web_text
+          and "type: digest" in web_text
+          and "!secret web_password" in web_text)
 
     # No home-location defaults: the old lat/lon substitutions are
     # gone (checked above) and the location is a ZIP code. The old
@@ -135,6 +149,8 @@ def main():
             'api_encryption_key: "b4fUJqeheQsavbkwfpcAoqPt4rRGRFxOCAeYaxI+tbA="\n'
             'ota_password: "test-ota-password"\n'
             'immich_api_key: "test-immich-api-key"\n'
+            'web_username: "admin"\n'
+            'web_password: "test-web-password"\n'
         )
         for example in [
             "examples/generic-ili9341-320x240.yaml",
@@ -149,6 +165,31 @@ def main():
                 (tmp_root / "secrets.yaml").write_text(dummy_secrets, encoding="utf-8")
                 (tmp_root / "examples" / "secrets.yaml").write_text(
                     dummy_secrets, encoding="utf-8")
+                # !secret inside a locally included package resolves
+                # next to that package file.
+                (tmp_root / "packages" / "secrets.yaml").write_text(
+                    dummy_secrets, encoding="utf-8")
+                # Point the example at the temp copy's packages
+                # instead of GitHub main, so validation tests this
+                # checkout (including not-yet-pushed package files).
+                example_path = tmp_root / example
+                example_text = example_path.read_text(encoding="utf-8")
+                import re
+
+                def local_packages(match):
+                    files = re.findall(r"- (packages/[\w.]+\.yaml)",
+                                         match.group(0))
+                    lines = ["packages:"]
+                    for f in files:
+                        name = Path(f).stem
+                        lines.append(
+                            f"  {name}: !include {tmp_root / f}")
+                    return "\n".join(lines) + "\n"
+
+                example_text = re.sub(
+                    r"packages:\n(?:  .*\n|      .*\n)+?    refresh: 1d\n",
+                    local_packages, example_text, count=1)
+                example_path.write_text(example_text, encoding="utf-8")
                 result = subprocess.run(
                     [esphome_cmd, "config", str(tmp_root / example)],
                     capture_output=True, text=True, timeout=300, cwd=tmp_root,
@@ -156,7 +197,7 @@ def main():
             ok = result.returncode == 0
             detail = ""
             if not ok:
-                detail = (result.stderr or result.stdout)[-2000:].strip().replace("\n", " | ")
+                detail = (result.stdout + result.stderr)[-2000:].strip().replace("\n", " | ")
             check(f"esphome config: {example}", ok, detail)
 
     print()

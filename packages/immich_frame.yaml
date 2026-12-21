@@ -34,11 +34,13 @@
 #     display_width: "800"
 #     display_height: "480"
 #
-# Home Assistant is optional. With `api:` in the device file you get
-# Next / Refresh buttons, Pause, Interval and Photo source in HA.
-# Without `api:`, the same entities work over `web_server:` and the
-# frame still runs standalone (touch / physical button -> Next).
-# The only required external service is Immich itself.
+# Home Assistant is optional. With `api:` in the device file the
+# settings entities appear in HA. Include
+# packages/immich_frame_web.yaml as well (or instead) for the
+# frame's own authenticated settings page. Runtime settings persist
+# across reboots; the substitutions below are their first-boot /
+# Restore YAML defaults values. The only required external service
+# is Immich itself.
 #
 # API key permissions (Immich -> Account Settings -> API Keys, scoped key):
 #   asset.read   (POST /api/search/random) — always
@@ -56,14 +58,13 @@ substitutions:
   immich_url: "http://192.168.1.100:2283"
   immich_api_key: "REPLACE-ME"
   # --- Photo selection (override in the device file) ---
-  # photo_source is the Photo source select's value at boot: All,
-  # Favorites, Album, or Person. It is also changeable at runtime via
-  # the HA select — but the select does NOT survive a reboot, it always
-  # starts back at this value. IMPORTANT: album_ids / person_ids below
-  # are only sent to Immich when photo_source (or the runtime select)
-  # is Album / Person. Setting person_ids alone while the source is
-  # All does nothing — Immich gets no filter and returns random photos
-  # from the whole library.
+  # photo_source is the Photo source select's first-boot value: All,
+  # Favorites, Album, or Person. It is changeable at runtime in HA /
+  # the web settings page and the runtime value persists across
+  # reboots. IMPORTANT: album_ids / person_ids below are only sent to
+  # Immich when the runtime source is Album / Person. Setting
+  # person_ids alone while the source is All does nothing — Immich
+  # gets no filter and returns random photos from the whole library.
   photo_source: "All"
   batch_size: "10"            # random assets fetched per Immich call
   thumbnail_size: "preview"   # preview (small/fast) or full (larger/slower)
@@ -88,38 +89,38 @@ substitutions:
   # ring". A value above 3 is clamped to 3 at runtime.
   prefetch_count: "3"
   # --- Clock / weather overlay (LVGL package only) ---
-  # "true" shows a clock + weather overlay (Google Home photo-frame
-  # style) in the bottom-left corner; "false" hides it. On by default:
-  # a device YAML pasted before this feature existed has no
+  # First-boot value for the Show clock and weather switch. "true"
+  # shows a clock + weather overlay (Google Home photo-frame style)
+  # in the bottom-left corner; "false" hides it. On by default: a
+  # device YAML pasted before this feature existed has no
   # show_clock_weather line, and with an off-by-default gate the
-  # overlay silently never appeared. Set "false" if you don't want
-  # it (or have no internet for NTP / Open-Meteo — the labels just
-  # stay blank then, and failed weather fetches back off).
+  # overlay silently never appeared. The runtime switch persists.
   show_clock_weather: "true"
   clock_timezone: "America/New_York"   # IANA timezone for the clock
-  # US ZIP code for the weather lookup, resolved to coordinates at
-  # runtime via Open-Meteo's geocoding API (no key needed).
-  # Default is New York City. If the ZIP is in a different timezone,
-  # also set clock_timezone above to match.
+  # First-boot US ZIP code for the Weather ZIP text entity, resolved
+  # to coordinates via Open-Meteo's geocoding API (no key needed).
+  # Default is New York City. Runtime edits persist; if the ZIP is in
+  # a different timezone, also set clock_timezone above to match.
   weather_zip: "10001"
   # "english" for Fahrenheit, "metric" for Celsius.
   weather_units: "english"
-  # "true" shows the photo's date (from Immich localDateTime) in
-  # the lower-right corner of the display, LVGL package only. In
-  # a portrait diptych both dates stack in the corner, the left
-  # photo's date above the right photo's.
+  # First-boot value for the Show photo date switch. "true" shows
+  # the photo's date (from Immich localDateTime) in the lower-right
+  # corner of the display, LVGL package only. In a portrait diptych
+  # both dates stack in the corner, the left photo's above the
+  # right photo's. The runtime switch persists.
   show_photo_date: "true"
   # How long each photo stays up, in seconds. This is the boot
   # default for the Slideshow interval number entity — change it
   # at runtime in Home Assistant / the web UI (10s to 1h) and the
   # runtime value persists across reboots.
   slideshow_interval_seconds: "300"
-  # Display schedule: "true" turns the display on at
-  # display_on_time and off at display_off_time (24-hour "HH:MM",
-  # clock_timezone; an on-time after the off-time means an
-  # overnight window). The Display switch in Home Assistant /
-  # the web UI overrides the schedule until the next scheduled
-  # change. Set display_schedule: "false" for manual control only.
+  # Display schedule first-boot defaults: "true" turns the display
+  # on at display_on_time and off at display_off_time (24-hour
+  # "HH:MM", clock_timezone; an on-time after the off-time means an
+  # overnight window). All three are runtime entities in HA / the
+  # web settings page and persist across reboots. The Display switch
+  # overrides the schedule until the next scheduled change.
   display_schedule: "true"
   display_on_time: "06:00"
   display_off_time: "21:00"
@@ -209,6 +210,21 @@ globals:
     type: int
     restore_value: no
     initial_value: '-1'
+  # Runtime settings backing the template switches below. Restored
+  # values win over the YAML substitutions after first boot; the
+  # Restore YAML defaults button puts the substitutions back.
+  - id: immich_schedule_enabled
+    type: bool
+    restore_value: yes
+    initial_value: '${display_schedule}'
+  - id: immich_clock_weather_enabled
+    type: bool
+    restore_value: yes
+    initial_value: '${show_clock_weather}'
+  - id: immich_photo_date_enabled
+    type: bool
+    restore_value: yes
+    initial_value: '${show_photo_date}'
   # Formatted photo date held by each slot, like "Dec 11, 2026"
   # ("" = unknown). Filled when the slot is assigned an asset.
   - id: immich_slot0_date
@@ -293,7 +309,7 @@ globals:
     type: int
     restore_value: no
     initial_value: '0'
-  # Coordinates resolved from weather_zip at runtime (geocoding API).
+  # Coordinates resolved from the Weather ZIP entity (geocoding API).
   # 0,0 + false = not resolved yet.
   - id: immich_weather_lat
     type: float
@@ -545,12 +561,68 @@ switch:
       - lambda: 'id(immich_display_on) = true;'
     on_turn_off:
       - lambda: 'id(immich_display_on) = false;'
+  # Settings switches backed by restored globals (above), so the
+  # YAML substitutions are only the first-boot defaults.
+  - platform: template
+    id: immich_schedule_switch
+    name: "Display schedule"
+    icon: "mdi:calendar-clock"
+    entity_category: config
+    optimistic: true
+    lambda: 'return id(immich_schedule_enabled);'
+    turn_on_action:
+      - lambda: |-
+          id(immich_schedule_enabled) = true;
+          id(immich_schedule_state) = -1;
+          id(immich_schedule_switch).publish_state(true);
+    turn_off_action:
+      - lambda: |-
+          id(immich_schedule_enabled) = false;
+          id(immich_schedule_state) = -1;
+          id(immich_schedule_switch).publish_state(false);
+      # Manual control only from here; do not leave the screen
+      # blank just because the schedule had turned it off.
+      - switch.turn_on: immich_display_switch
+  - platform: template
+    id: immich_clock_weather_switch
+    name: "Show clock and weather"
+    icon: "mdi:weather-partly-cloudy"
+    entity_category: config
+    optimistic: true
+    lambda: 'return id(immich_clock_weather_enabled);'
+    turn_on_action:
+      - lambda: |-
+          id(immich_clock_weather_enabled) = true;
+          id(immich_clock_weather_switch).publish_state(true);
+      - script.execute: immich_fetch_weather
+    turn_off_action:
+      - lambda: |-
+          id(immich_clock_weather_enabled) = false;
+          id(immich_clock_weather_switch).publish_state(false);
+  - platform: template
+    id: immich_photo_date_switch
+    name: "Show photo date"
+    icon: "mdi:calendar"
+    entity_category: config
+    optimistic: true
+    lambda: 'return id(immich_photo_date_enabled);'
+    turn_on_action:
+      - lambda: |-
+          id(immich_photo_date_enabled) = true;
+          id(immich_layout_dirty) = true;
+          id(immich_photo_date_switch).publish_state(true);
+    turn_off_action:
+      - lambda: |-
+          id(immich_photo_date_enabled) = false;
+          id(immich_layout_dirty) = true;
+          id(immich_photo_date_switch).publish_state(false);
 
 number:
   - platform: template
     id: immich_interval_seconds
     name: "Slideshow interval"
     icon: "mdi:timer-outline"
+    entity_category: config
     unit_of_measurement: "s"
     min_value: 10
     max_value: 3600
@@ -564,6 +636,7 @@ select:
     id: immich_photo_source
     name: "Photo source"
     icon: "mdi:image-multiple-outline"
+    entity_category: config
     options:
       - All
       - Favorites
@@ -571,14 +644,97 @@ select:
       - Person
     optimistic: true
     initial_option: ${photo_source}
+    restore_value: true
     on_value:
-      # Skip silently if a fetch is already in flight — the script's
-      # mode is `single`, so a second execute would only log a warning.
+      - script.execute: immich_apply_filter_change
+
+# Album / person filters as editable text. Comma-separated UUIDs,
+# exactly as the album_ids / person_ids substitutions were. The
+# pattern keeps quotes and other JSON-breaking characters out of
+# the Immich search body; empty is allowed (but Album / Person
+# with no IDs is reported in Status instead of silently showing
+# the whole library).
+text:
+  - platform: template
+    mode: TEXT
+    id: immich_album_ids
+    name: "Album IDs"
+    icon: "mdi:folder-multiple-image"
+    entity_category: config
+    optimistic: true
+    initial_value: "${album_ids}"
+    restore_value: true
+    max_length: 255
+    pattern: "^[0-9a-fA-F, -]*$"
+    on_value:
       - if:
           condition:
-            lambda: 'return !id(immich_fetching);'
+            lambda: 'return id(immich_photo_source).current_option() == "Album";'
           then:
-            - script.execute: immich_fetch_batch
+            - script.execute: immich_apply_filter_change
+  - platform: template
+    mode: TEXT
+    id: immich_person_ids
+    name: "Person IDs"
+    icon: "mdi:account-multiple"
+    entity_category: config
+    optimistic: true
+    initial_value: "${person_ids}"
+    restore_value: true
+    max_length: 255
+    pattern: "^[0-9a-fA-F, -]*$"
+    on_value:
+      - if:
+          condition:
+            lambda: 'return id(immich_photo_source).current_option() == "Person";'
+          then:
+            - script.execute: immich_apply_filter_change
+  - platform: template
+    mode: TEXT
+    id: immich_weather_zip
+    name: "Weather ZIP"
+    icon: "mdi:map-marker"
+    entity_category: config
+    optimistic: true
+    initial_value: "${weather_zip}"
+    restore_value: true
+    max_length: 16
+    pattern: "^[0-9A-Za-z -]*$"
+    on_value:
+      - lambda: |-
+          // Force a fresh geocode for the new ZIP and drop the old
+          // reading so the overlay never shows the previous place.
+          id(immich_weather_geocoded) = false;
+          id(immich_weather_failures) = 0;
+          id(immich_weather_summary) = "";
+          id(immich_weather_temp) = "";
+          id(immich_weather_icon) = "";
+          id(immich_weather_text).publish_state("");
+      - script.execute: immich_fetch_weather
+
+datetime:
+  - platform: template
+    type: TIME
+    id: immich_display_on_time
+    name: "Display on time"
+    icon: "mdi:monitor-eye"
+    entity_category: config
+    optimistic: true
+    initial_value: "${display_on_time}"
+    restore_value: true
+    on_value:
+      - lambda: 'id(immich_schedule_state) = -1;'
+  - platform: template
+    type: TIME
+    id: immich_display_off_time
+    name: "Display off time"
+    icon: "mdi:monitor-off"
+    entity_category: config
+    optimistic: true
+    initial_value: "${display_off_time}"
+    restore_value: true
+    on_value:
+      - lambda: 'id(immich_schedule_state) = -1;'
 
 button:
   - platform: template
@@ -597,8 +753,112 @@ button:
             lambda: 'return !id(immich_fetching);'
           then:
             - script.execute: immich_fetch_batch
+  # Runtime settings persist, so changing a substitution in YAML
+  # after first boot does not by itself change the frame. This
+  # puts every runtime setting back to its YAML value.
+  - platform: template
+    id: immich_restore_defaults
+    name: "Restore YAML defaults"
+    icon: "mdi:restore"
+    entity_category: config
+    on_press:
+      - select.set:
+          id: immich_photo_source
+          option: "${photo_source}"
+      - text.set:
+          id: immich_album_ids
+          value: "${album_ids}"
+      - text.set:
+          id: immich_person_ids
+          value: "${person_ids}"
+      - text.set:
+          id: immich_weather_zip
+          value: "${weather_zip}"
+      - number.set:
+          id: immich_interval_seconds
+          value: ${slideshow_interval_seconds}
+      - datetime.time.set:
+          id: immich_display_on_time
+          time: "${display_on_time}"
+      - datetime.time.set:
+          id: immich_display_off_time
+          time: "${display_off_time}"
+      - lambda: |-
+          if (${display_schedule}) id(immich_schedule_switch).turn_on();
+          else id(immich_schedule_switch).turn_off();
+          if (${show_clock_weather})
+            id(immich_clock_weather_switch).turn_on();
+          else id(immich_clock_weather_switch).turn_off();
+          if (${show_photo_date})
+            id(immich_photo_date_switch).turn_on();
+          else id(immich_photo_date_switch).turn_off();
 
 script:
+  # Apply a photo-source / album / person change immediately:
+  # drop queued and prefetched photos from the old filter (the
+  # photo on screen, and its diptych partner, stay until the first
+  # new-filter photo has downloaded), then fetch a fresh batch.
+  # mode: restart coalesces the burst of on_value triggers from
+  # Restore YAML defaults into one fetch.
+  - id: immich_apply_filter_change
+    mode: restart
+    then:
+      - delay: 500ms
+      - lambda: |-
+          std::string source = id(immich_photo_source).current_option();
+          bool missing =
+              (source == "Album" && id(immich_album_ids).state.empty()) ||
+              (source == "Person" && id(immich_person_ids).state.empty());
+          if (missing) {
+            id(immich_last_error) = source + " source needs " +
+                (source == "Album" ? "album IDs" : "person IDs");
+            id(immich_status).publish_state(id(immich_last_error));
+            ESP_LOGW("immich_frame", "%s", id(immich_last_error).c_str());
+            return;
+          }
+          id(immich_queue_csv) = "";
+          int cur = id(immich_current_slot);
+          for (int slot = 0; slot < 4; slot++) {
+            if (slot == cur) continue;
+            if (id(immich_diptych) && slot == id(immich_diptych_slot))
+              continue;
+            id(immich_slot_state) &= ~(3 << (2 * slot));
+            switch (slot) {
+              case 0:
+                id(immich_slot0_id) = ""; id(immich_slot0_date) = "";
+                break;
+              case 1:
+                id(immich_slot1_id) = ""; id(immich_slot1_date) = "";
+                break;
+              case 2:
+                id(immich_slot2_id) = ""; id(immich_slot2_date) = "";
+                break;
+              default:
+                id(immich_slot3_id) = ""; id(immich_slot3_date) = "";
+                break;
+            }
+          }
+          // Advance as soon as the first new-filter photo lands,
+          // unless nothing is showing yet (boot), where the refill
+          // fills the current slot directly.
+          id(immich_advance_pending) =
+              ((id(immich_slot_state) >> (2 * cur)) & 3) == 2;
+          id(immich_queue_remaining).update();
+          ESP_LOGI("immich_frame", "Filter changed to %s, refetching",
+                   source.c_str());
+      - if:
+          condition:
+            lambda: |-
+              std::string source =
+                  id(immich_photo_source).current_option();
+              return !id(immich_fetching) &&
+                     !(source == "Album" &&
+                       id(immich_album_ids).state.empty()) &&
+                     !(source == "Person" &&
+                       id(immich_person_ids).state.empty());
+          then:
+            - script.execute: immich_fetch_batch
+
   # Advance to the next photo. In ring mode this is instant when the
   # next slot is already downloaded: it just makes that slot current
   # (the LVGL package / display lambda picks the change up) and the
@@ -908,6 +1168,15 @@ script:
           condition:
             and:
               - lambda: 'return !id(immich_fetching);'
+              # Album / Person with no IDs must not fall through to
+              # an unfiltered whole-library search.
+              - lambda: |-
+                  std::string source =
+                      id(immich_photo_source).current_option();
+                  return !(source == "Album" &&
+                           id(immich_album_ids).state.empty()) &&
+                         !(source == "Person" &&
+                           id(immich_person_ids).state.empty());
               - wifi.connected:
           then:
             - lambda: 'id(immich_fetching) = true;'
@@ -946,8 +1215,8 @@ script:
                   // Select has no `.state` member in ESPHome 2026;
                   // the current option is `current_option()`.
                   std::string source = id(immich_photo_source).current_option();
-                  std::string album_json = uuid_array("${album_ids}");
-                  std::string person_json = uuid_array("${person_ids}");
+                  std::string album_json = uuid_array(id(immich_album_ids).state);
+                  std::string person_json = uuid_array(id(immich_person_ids).state);
                   // Log exactly what Immich is being asked for, so a
                   // "filter seems ignored" report can be checked
                   // against the log instead of guessed at.
@@ -1067,10 +1336,9 @@ script:
                         id(immich_last_error) = "Immich search failed (network/DNS)";
                         id(immich_status).publish_state(id(immich_last_error));
 
-  # Geocode the configured ZIP code to coordinates (Open-Meteo
-  # geocoding API, no key). Runs once per boot — the ZIP is a
-  # compile-time substitution, so the coordinates never change at
-  # runtime. On success it stores lat/lon and chains straight into
+  # Geocode the Weather ZIP entity to coordinates (Open-Meteo
+  # geocoding API, no key). Runs at boot and whenever the ZIP is
+  # edited. On success it stores lat/lon and chains straight into
   # immich_fetch_weather; on failure it leaves geocoded false so the
   # next 30-minute tick retries.
   - id: immich_geocode_weather
@@ -1079,7 +1347,7 @@ script:
       - if:
           condition:
             and:
-              - lambda: 'return ${show_clock_weather};'
+              - lambda: 'return id(immich_clock_weather_enabled);'
               - lambda: 'return !id(immich_weather_fetching);'
               - lambda: 'return !id(immich_weather_geocoded);'
               - wifi.connected:
@@ -1087,7 +1355,15 @@ script:
             - lambda: 'id(immich_weather_fetching) = true;'
             - http_request.get:
                 url: !lambda |-
-                  return std::string("https://geocoding-api.open-meteo.com/v1/search?name=${weather_zip}&count=1&language=en&format=json");
+                  // ZIP text is pattern-restricted to letters,
+                  // digits, spaces and hyphens; encode spaces.
+                  std::string zip = id(immich_weather_zip).state;
+                  std::string encoded;
+                  for (char c : zip)
+                    encoded += (c == ' ') ? "%20" : std::string(1, c);
+                  return "https://geocoding-api.open-meteo.com/v1/"
+                         "search?name=" + encoded +
+                         "&count=1&language=en&format=json";
                 capture_response: true
                 max_response_buffer_size: 8kB
                 on_response:
@@ -1108,7 +1384,7 @@ script:
                           id(immich_weather_failures) += 1;
                           ESP_LOGW("immich_frame",
                                    "Geocoding: no result for ZIP %s",
-                                   "${weather_zip}");
+                                   id(immich_weather_zip).state.c_str());
                           return;
                         }
                         JsonObject first = doc["results"][0];
@@ -1126,7 +1402,7 @@ script:
                         id(immich_weather_geocoded) = true;
                         ESP_LOGI("immich_frame",
                                  "Geocoded ZIP %s to %.4f, %.4f",
-                                 "${weather_zip}",
+                                 id(immich_weather_zip).state.c_str(),
                                  id(immich_weather_lat),
                                  id(immich_weather_lon));
                     - script.execute: immich_fetch_weather
@@ -1139,7 +1415,7 @@ script:
                                  "Geocoding request failed");
 
   # Weather for the overlay (Open-Meteo, no API key). Only runs when
-  # the overlay is enabled (`show_clock_weather: "true"`); the LVGL
+  # the Show clock and weather switch is on; the LVGL
   # package also calls it when the summary is still empty, so the
   # first reading lands within ~30s of boot instead of after the
   # first 30-minute interval.
@@ -1156,7 +1432,7 @@ script:
       - if:
           condition:
             and:
-              - lambda: 'return ${show_clock_weather};'
+              - lambda: 'return id(immich_clock_weather_enabled);'
               - lambda: 'return !id(immich_weather_fetching);'
               - wifi.connected:
               - lambda: 'return id(immich_weather_geocoded);'
@@ -1313,15 +1589,13 @@ interval:
   - interval: 30s
     then:
       - lambda: |-
-          if (!${display_schedule}) return;
+          if (!id(immich_schedule_enabled)) return;
           auto now = id(immich_clock_time).now();
           if (!now.is_valid()) return;
-          auto parse_hhmm = [](const char *t) {
-            return ((t[0] - '0') * 10 + (t[1] - '0')) * 60 +
-                   (t[3] - '0') * 10 + (t[4] - '0');
-          };
-          int on_m = parse_hhmm("${display_on_time}");
-          int off_m = parse_hhmm("${display_off_time}");
+          auto on_t = id(immich_display_on_time).state_as_esptime();
+          auto off_t = id(immich_display_off_time).state_as_esptime();
+          int on_m = on_t.hour * 60 + on_t.minute;
+          int off_m = off_t.hour * 60 + off_t.minute;
           int cur = now.hour * 60 + now.minute;
           bool should_on;
           if (on_m == off_m) should_on = true;

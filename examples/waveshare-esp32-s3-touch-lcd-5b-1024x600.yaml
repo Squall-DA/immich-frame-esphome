@@ -37,9 +37,11 @@
 #   * packages/immich_frame.yaml: Immich fetching + slideshow + HA entities
 #   * packages/immich_frame_lvgl.yaml: full-screen LVGL photo widget
 #
-# With Home Assistant: keep `api:` below. Without it: delete `api:`
-# (and the api_encryption_key secret) and add `web_server:` instead —
-# the frame still works standalone.
+# The web package gives the frame its own authenticated settings
+# page at http://<frame-ip>/ (web_username / web_password secrets).
+# Home Assistant is separate: keep `api:` for HA entities, or delete
+# it (and the api_encryption_key secret) — the frame and its
+# settings page still work standalone.
 
 # Single-file example: the packages below are pulled from GitHub
 # as remote packages, so paste this file straight into the ESPHome
@@ -71,6 +73,7 @@ packages:
     files:
       - packages/immich_frame.yaml
       - packages/immich_frame_lvgl.yaml
+      - packages/immich_frame_web.yaml
     refresh: 1d
 
 esphome:

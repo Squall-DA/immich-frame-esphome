@@ -1,0 +1,29 @@
+# Immich Frame — optional web settings page (stock ESPHome).
+#
+# Include this package alongside packages/immich_frame.yaml to
+# serve ESPHome's built-in web interface from the frame itself:
+# open http://<frame-ip>/ and sign in with the web_username /
+# web_password secrets. Every settings entity from the core
+# package is editable there — photo source, album/person IDs,
+# slideshow interval, display schedule and on/off times, clock /
+# weather and photo-date switches, weather ZIP — and the values
+# persist across reboots. The same entities also appear in Home
+# Assistant when `api:` is present; neither needs the other.
+#
+# Security notes:
+#   * Authentication is required (digest). Add both secrets to
+#     your dashboard secrets.yaml; there is no default password.
+#   * This is plain HTTP on your LAN. Do not port-forward it.
+#   * The Immich API key is never sent to the browser.
+#   * `local: true` embeds the interface in the firmware
+#     (~78 KB flash for version 3), so the page works with no
+#     internet access.
+
+web_server:
+  port: 80
+  version: 3
+  local: true
+  auth:
+    username: !secret web_username
+    password: !secret web_password
+    type: digest

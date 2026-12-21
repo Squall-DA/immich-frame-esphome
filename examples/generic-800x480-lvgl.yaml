@@ -36,6 +36,7 @@ packages:
     files:
       - packages/immich_frame.yaml
       - packages/immich_frame_lvgl.yaml
+      - packages/immich_frame_web.yaml
     refresh: 1d
 
 esphome:
