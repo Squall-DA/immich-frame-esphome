@@ -102,6 +102,11 @@ substitutions:
   # Default is New York City. Runtime edits persist; if the ZIP is in
   # a different timezone, also set clock_timezone above to match.
   weather_zip: "10001"
+  # Internal: appending this empty substitution forces ESPHome to
+  # treat numeric-looking substitutions (weather_zip: 45380
+  # instead of "45380") as text when they fill runtime entities.
+  # Do not override.
+  immich_empty: ""
   # "english" for Fahrenheit, "metric" for Celsius.
   weather_units: "english"
   # First-boot value for the Show photo date switch. "true" shows
@@ -662,7 +667,7 @@ text:
     icon: "mdi:folder-multiple-image"
     entity_category: config
     optimistic: true
-    initial_value: "${album_ids}"
+    initial_value: "${album_ids}${immich_empty}"
     restore_value: true
     max_length: 255
     pattern: "^[0-9a-fA-F, -]*$"
@@ -679,7 +684,7 @@ text:
     icon: "mdi:account-multiple"
     entity_category: config
     optimistic: true
-    initial_value: "${person_ids}"
+    initial_value: "${person_ids}${immich_empty}"
     restore_value: true
     max_length: 255
     pattern: "^[0-9a-fA-F, -]*$"
@@ -696,7 +701,7 @@ text:
     icon: "mdi:map-marker"
     entity_category: config
     optimistic: true
-    initial_value: "${weather_zip}"
+    initial_value: "${weather_zip}${immich_empty}"
     restore_value: true
     max_length: 16
     pattern: "^[0-9A-Za-z -]*$"
@@ -720,7 +725,7 @@ datetime:
     icon: "mdi:monitor-eye"
     entity_category: config
     optimistic: true
-    initial_value: "${display_on_time}"
+    initial_value: "${display_on_time}${immich_empty}"
     restore_value: true
     on_value:
       - lambda: 'id(immich_schedule_state) = -1;'
@@ -731,7 +736,7 @@ datetime:
     icon: "mdi:monitor-off"
     entity_category: config
     optimistic: true
-    initial_value: "${display_off_time}"
+    initial_value: "${display_off_time}${immich_empty}"
     restore_value: true
     on_value:
       - lambda: 'id(immich_schedule_state) = -1;'
@@ -767,22 +772,22 @@ button:
           option: "${photo_source}"
       - text.set:
           id: immich_album_ids
-          value: "${album_ids}"
+          value: "${album_ids}${immich_empty}"
       - text.set:
           id: immich_person_ids
-          value: "${person_ids}"
+          value: "${person_ids}${immich_empty}"
       - text.set:
           id: immich_weather_zip
-          value: "${weather_zip}"
+          value: "${weather_zip}${immich_empty}"
       - number.set:
           id: immich_interval_seconds
           value: ${slideshow_interval_seconds}
       - datetime.time.set:
           id: immich_display_on_time
-          time: "${display_on_time}"
+          time: "${display_on_time}${immich_empty}"
       - datetime.time.set:
           id: immich_display_off_time
-          time: "${display_off_time}"
+          time: "${display_off_time}${immich_empty}"
       - lambda: |-
           if (${display_schedule}) id(immich_schedule_switch).turn_on();
           else id(immich_schedule_switch).turn_off();
