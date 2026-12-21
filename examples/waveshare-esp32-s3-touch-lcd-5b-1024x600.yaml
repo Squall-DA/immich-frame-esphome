@@ -154,36 +154,46 @@ lvgl:
   touchscreens:
     - touchscreen_id: my_touchscreen
 
-# Backlight: switched by the CH422G expander (the display model's
-# enable pin, CH422G #2) — on/off only, not dimmable; there is no
-# PWM backlight output in ESPHome for it. The switch below drives
-# the same pin (allow_other_uses) so the display schedule / Display
-# switch turns the backlight truly off, not just black. The 1s
-# interval keeps the backlight in step with the package's
-# immich_display_on global.
-switch:
-  - platform: gpio
-    id: immich_backlight
-    name: "Backlight"
-    internal: true
-    restore_mode: ALWAYS_ON
-    pin:
-      ch422g: io_ex
-      number: 2
-      mode:
-        output: true
-      allow_other_uses: true
-
-interval:
-  - interval: 1s
-    then:
-      - if:
-          condition:
-            lambda: 'return id(immich_display_on) && !id(immich_backlight).state;'
-          then:
-            - switch.turn_on: immich_backlight
-      - if:
-          condition:
-            lambda: 'return !id(immich_display_on) && id(immich_backlight).state;'
-          then:
-            - switch.turn_off: immich_backlight
+# Backlight warning (Waveshare 5B hardware fault): CH422G #2 is
+# the display model's enable/backlight pin, but do not switch it
+# off on affected boards. After roughly 3-5 minutes with the
+# backlight off, the panel can return with a flickering white halo
+# around its edges and corners; longer off periods make it worse,
+# and it only fades gradually while the backlight stays on.
+# Waveshare support reportedly reproduced the fault and supplied a
+# delicate trace-cut/jumper modification; another owner confirmed
+# that modification removed the halo and most flicker:
+# https://github.com/rak3-del/Waveshare-ESP32-S3-Touch-LCD-5-Backlight-White-Halo-Fix
+# https://community.home-assistant.io/t/waveshare-esp32-s3-touch-lcd-5-flicker/1030742
+#
+# The safe default is therefore the package's black blank overlay
+# with the backlight left on. Uncomment the switch and 1s sync
+# interval below only after performing the hardware modification
+# or confirming your board revision is not affected.
+#
+# switch:
+#   - platform: gpio
+#     id: immich_backlight
+#     name: "Backlight"
+#     internal: true
+#     restore_mode: ALWAYS_ON
+#     pin:
+#       ch422g: io_ex
+#       number: 2
+#       mode:
+#         output: true
+#       allow_other_uses: true
+#
+# interval:
+#   - interval: 1s
+#     then:
+#       - if:
+#           condition:
+#             lambda: 'return id(immich_display_on) && !id(immich_backlight).state;'
+#           then:
+#             - switch.turn_on: immich_backlight
+#       - if:
+#           condition:
+#             lambda: 'return !id(immich_display_on) && id(immich_backlight).state;'
+#           then:
+#             - switch.turn_off: immich_backlight

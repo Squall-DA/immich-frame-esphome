@@ -137,7 +137,7 @@ Notes and limits, honestly:
 - **Progressive JPEGs:** Immich previews are normally baseline JPEG. If your Immich is set to generate progressive JPEGs, ESPHome needs ~3 bytes/pixel extra RAM while decoding — on an 800×480 frame that is ~1 MB. Prefer baseline previews (Immich → Administration → Settings → Image Settings).
 - **No offline cache:** if Immich is unreachable, the last downloaded photo stays on screen (thanks to `double_buffer`) and the status sensor says so, but there is no SD-card cache of past photos.
 - **HTTPS:** `verify_ssl: false` in the package, because Immich is normally plain HTTP on the LAN. If yours is HTTPS with a valid cert, set it to `true` in your device file by overriding the `http_request:` block.
-- **Backlight / sleep:** not in the core package, because it is per-board (some panels, including the Waveshare 5-inch, have an always-on backlight). Add a `light` / `output` for your board's backlight in the device file if yours is dimmable, and a time-based automation to turn it off overnight.
+- **Backlight / sleep:** the schedule and black blank overlay are in the packages, but physically switching a backlight is per-board. Do not assume a board's enable pin is safe to cycle: affected Waveshare 5B boards develop a flickering white halo after the backlight has been off for a few minutes (see Troubleshooting).
 
 ## RAM and the prefetch ring
 
@@ -178,7 +178,7 @@ The overlay is on by default (`show_clock_weather: "true"`, LVGL package only): 
               - switch.turn_off: my_backlight
   ```
 
-  The Waveshare 5B example includes this wired to its CH422G backlight pin. In display-lambda mode there is no blank overlay — draw black while `immich_display_on` is false (the slideshow still pauses either way).
+  The Waveshare 5B example includes its CH422G wiring **commented out**, because affected 5B boards have a hardware fault that produces a flickering white halo after backlight-off periods; leave it commented unless the board has Waveshare's trace-cut/jumper modification or is a confirmed fixed revision. In display-lambda mode there is no blank overlay — draw black while `immich_display_on` is false (the slideshow still pauses either way).
 - The overlay is LVGL-only. The SNTP component and the weather sensor exist in the core package either way, but the weather request never fires unless the overlay is enabled.
 
 ## Validation
@@ -226,6 +226,26 @@ appears, hold the **BOOT** button while plugging in USB (release
 after connecting) to force download mode, then install. A
 charge-only USB cable also causes "not detected" — try a data
 cable. Once the known-good build is on, WiFi/OTA work again.
+
+**Flickering white halo around the edges (Waveshare 5B).** This is
+a known board hardware fault, not WiFi, LVGL, or the photo
+backdrop. On affected 1024x600 boards, switching CH422G #2
+(display enable/backlight) off for roughly 3-5 minutes can make
+the panel return with a soft white halo around the edges and
+corners, grey blacks, and flicker; longer off periods make it
+worse, and the halo fades only gradually while the backlight stays
+on. Software changes such as panel reset, stopping DMA, changing
+buffers, or ramping the backlight did not fix it in reported
+testing. Waveshare support reportedly reproduced the issue and
+supplied a delicate trace-cut/jumper modification, and another
+owner confirmed it removed the halo and most flicker:
+[hardware-fix write-up](https://github.com/rak3-del/Waveshare-ESP32-S3-Touch-LCD-5-Backlight-White-Halo-Fix)
+and [Home Assistant Community report](https://community.home-assistant.io/t/waveshare-esp32-s3-touch-lcd-5-flicker/1030742).
+Without that modification, remove or comment out any device-YAML
+interval that turns `immich_backlight` off and let the schedule use
+the black blank overlay with the backlight left on. Leave the
+display on and avoid repeated off/on cycles while an existing halo
+fades.
 
 **White box / light border around the edge of the screen.** LVGL's
 default theme gives plain objects its "card" style — a 2px grey
