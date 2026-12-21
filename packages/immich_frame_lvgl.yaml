@@ -64,7 +64,7 @@ esphome:
 font:
   - file: "https://cdnjs.cloudflare.com/ajax/libs/weather-icons/2.0.10/font/weathericons-regular-webfont.ttf"
     id: immich_weather_icon_font
-    size: 30
+    size: 44
     glyphs: ["\uf00d", "\uf02e", "\uf00c", "\uf081", "\uf002", "\uf086", "\uf013", "\uf014", "\uf01c", "\uf0b5", "\uf019", "\uf01b", "\uf01a", "\uf01e", "\uf015", "\uf021"]
 
 lvgl:
@@ -157,10 +157,10 @@ lvgl:
         text: ""
         align: BOTTOM_LEFT
         x: 18
-        y: -50
+        y: -68
         text_color: 0x000000
         text_opa: 70%
-        text_font: montserrat_28
+        text_font: montserrat_44
     - label:
         id: immich_weather_icon_shadow
         text: ""
@@ -174,19 +174,19 @@ lvgl:
         id: immich_weather_temp_shadow
         text: ""
         align: BOTTOM_LEFT
-        x: 56
+        x: 74
         y: -14
         text_color: 0x000000
         text_opa: 70%
-        text_font: montserrat_22
+        text_font: montserrat_32
     - label:
         id: immich_clock_label
         text: ""
         align: BOTTOM_LEFT
         x: 16
-        y: -52
+        y: -70
         text_color: 0xFFFFFF
-        text_font: montserrat_28
+        text_font: montserrat_44
     # Weather row: condition icon + temperature, e.g. sun + "42F".
     - label:
         id: immich_weather_icon_label
@@ -200,10 +200,10 @@ lvgl:
         id: immich_weather_temp_label
         text: ""
         align: BOTTOM_LEFT
-        x: 54
+        x: 72
         y: -16
         text_color: 0xFFFFFF
-        text_font: montserrat_22
+        text_font: montserrat_32
     # 5. Photo date, lower-right corner of the display, same
     # white + shadow style as the clock. Text/position are set by
     # the layout script: single photo -> its date in the corner;
