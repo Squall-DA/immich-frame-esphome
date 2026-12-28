@@ -102,6 +102,12 @@ substitutions:
   # Default is New York City. Runtime edits persist; if the ZIP is in
   # a different timezone, also set clock_timezone above to match.
   weather_zip: "10001"
+  # Country filter for the ZIP geocoding lookup. Without it,
+  # Open-Meteo ranks same-postcode places worldwide and can pick
+  # e.g. a French commune over the US town for a US ZIP. Set to
+  # another ISO country code for a non-US postal code, or "" to
+  # search worldwide.
+  weather_country_code: "US"
   # Internal: appending this empty substitution forces ESPHome to
   # treat numeric-looking substitutions (weather_zip: 45380
   # instead of "45380") as text when they fill runtime entities.
@@ -1366,9 +1372,14 @@ script:
                   std::string encoded;
                   for (char c : zip)
                     encoded += (c == ' ') ? "%20" : std::string(1, c);
-                  return "https://geocoding-api.open-meteo.com/v1/"
-                         "search?name=" + encoded +
-                         "&count=1&language=en&format=json";
+                  std::string url =
+                      "https://geocoding-api.open-meteo.com/v1/"
+                      "search?name=" + encoded +
+                      "&count=1&language=en&format=json";
+                  std::string country = "${weather_country_code}";
+                  if (!country.empty())
+                    url += "&countryCode=" + country;
+                  return url;
                 capture_response: true
                 max_response_buffer_size: 8kB
                 on_response:

@@ -122,6 +122,7 @@ All of it is YAML substitutions in the device file — no C++ to edit:
 | `show_clock_weather` | `true` | First-boot value for the Show clock and weather switch (LVGL package only). Runtime changes persist. |
 | `clock_timezone` | `America/New_York` | IANA timezone for the clock overlay. |
 | `weather_zip` | `"10001"` | First-boot value for the Weather ZIP text entity (default: New York City). Resolved via Open-Meteo's geocoding API — no key needed. Quote it in YAML so leading zeros survive; runtime edits persist and re-geocode immediately. If the ZIP is in a different timezone, set `clock_timezone` to match. |
+| `weather_country_code` | `"US"` | Country filter for the ZIP geocoding lookup — without it, Open-Meteo can rank a same-postcode place in another country first. Set another ISO code for a non-US postal code, or `""` to search worldwide. |
 | `weather_units` | `english` | `english` for Fahrenheit, `metric` for Celsius. |
 | `show_photo_date` | `true` | First-boot value for the Show photo date switch. The date (Immich `localDateTime`, e.g. `Dec 11, 2026`) sits in the lower-right corner (LVGL package only); in a portrait diptych both dates stack there, the left photo's above the right photo's. Runtime changes persist. |
 | `slideshow_interval_seconds` | `300` | How long each photo stays up, in seconds — the first-boot default for the Slideshow interval number entity (10 s to 1 h). Runtime changes persist. |
